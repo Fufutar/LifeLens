@@ -1,9 +1,20 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
-void main() => runApp(const LifeLensApp());
+import 'features/today/today_page.dart';
+import 'features/water/water_page.dart';
+import 'features/water/water_repository.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  final waterTotal = await const WaterRepository().totalForDay(DateTime.now());
+  runApp(LifeLensApp(initialWaterTotalMl: waterTotal));
+}
 
 class LifeLensApp extends StatelessWidget {
-  const LifeLensApp({super.key});
+  const LifeLensApp({super.key, this.initialWaterTotalMl = 0});
+
+  final int initialWaterTotalMl;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
@@ -11,15 +22,17 @@ class LifeLensApp extends StatelessWidget {
     debugShowCheckedModeBanner: false,
     theme: ThemeData(
       useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF168A72)),
-      scaffoldBackgroundColor: const Color(0xFFF8FAF7),
+      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1B6249)),
+      scaffoldBackgroundColor: homePaper,
     ),
-    home: const HomeShell(),
+    home: HomeShell(initialWaterTotalMl: initialWaterTotalMl),
   );
 }
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key});
+  const HomeShell({super.key, required this.initialWaterTotalMl});
+
+  final int initialWaterTotalMl;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -27,101 +40,198 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int selectedIndex = 0;
+  late int waterTotalMl = widget.initialWaterTotalMl;
   static const titles = ['今日', '记录', '趋势', 'AI 助手'];
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(titles[selectedIndex]),
-      actions: [
-        IconButton(
-          tooltip: '设置',
-          icon: const Icon(Icons.settings_outlined),
-          onPressed: () => Navigator.of(
-            context,
-          ).push(MaterialPageRoute<void>(builder: (_) => const SettingsPage())),
-        ),
-      ],
-    ),
-    body: SafeArea(
-      child: IndexedStack(
-        index: selectedIndex,
-        children: const [
-          TodayPage(),
-          RecordsPage(),
-          TrendsPage(),
-          AssistantPage(),
-        ],
-      ),
-    ),
-    bottomNavigationBar: NavigationBar(
-      selectedIndex: selectedIndex,
-      onDestinationSelected: (index) => setState(() => selectedIndex = index),
-      destinations: const [
-        NavigationDestination(icon: Icon(Icons.today_outlined), label: '今日'),
-        NavigationDestination(
-          icon: Icon(Icons.edit_note_outlined),
-          label: '记录',
-        ),
-        NavigationDestination(icon: Icon(Icons.insights_outlined), label: '趋势'),
-        NavigationDestination(
-          icon: Icon(Icons.auto_awesome_outlined),
-          label: 'AI 助手',
-        ),
-      ],
+  void openSettings() =>
+      Navigator.of(context)
+          .push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
+
+  Future<void> refreshWaterTotal() async {
+    final total = await const WaterRepository().totalForDay(DateTime.now());
+    if (mounted) setState(() => waterTotalMl = total);
+  }
+
+  void openWater() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => WaterPage(onChanged: refreshWaterTotal),
     ),
   );
-}
-
-class TodayPage extends StatelessWidget {
-  const TodayPage({super.key});
 
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(20),
-    children: const [
-      Text(
-        '你好，今天也照顾好自己。',
-        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+  Widget build(BuildContext context) {
+    final isToday = selectedIndex == 0;
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle(
+        statusBarColor: isToday ? homeInk : homePaper,
+        statusBarIconBrightness: isToday ? Brightness.light : Brightness.dark,
+        systemNavigationBarColor: homePaper,
+        systemNavigationBarIconBrightness: Brightness.dark,
       ),
-      SizedBox(height: 8),
-      Text('从记录一件小事开始。'),
-      SizedBox(height: 24),
-      InfoCard(
-        icon: Icons.restaurant_outlined,
-        title: '饮食',
-        detail: '今天还没有饮食记录',
+      child: Scaffold(
+        backgroundColor: isToday ? homeInk : homePaper,
+        appBar: isToday
+            ? null
+            : AppBar(
+                title: Text(titles[selectedIndex]),
+                backgroundColor: homePaper,
+                actions: [
+                  IconButton(
+                    tooltip: '设置',
+                    icon: const Icon(Icons.tune_rounded),
+                    onPressed: openSettings,
+                  ),
+                ],
+              ),
+        body: SafeArea(
+          top: isToday,
+          bottom: false,
+          child: IndexedStack(
+            index: selectedIndex,
+            children: [
+              TodayPage(
+                onSettings: openSettings,
+                onAssistant: () => setState(() => selectedIndex = 3),
+                onManualRecord: () => setState(() => selectedIndex = 1),
+                onWaterRecord: openWater,
+                waterTotalMl: waterTotalMl,
+              ),
+              RecordsPage(onWaterRecord: openWater),
+              const TrendsPage(),
+              const AssistantPage(),
+            ],
+          ),
+        ),
+        bottomNavigationBar: SafeArea(
+          top: false,
+          child: Container(
+            height: 67,
+            decoration: const BoxDecoration(
+              color: homePaper,
+              border: Border(top: BorderSide(color: Color(0xFFDCE3DA))),
+            ),
+            child: Row(
+              children: [
+                _NavItem(
+                  icon: Icons.home_outlined,
+                  label: '今日',
+                  selected: selectedIndex == 0,
+                  onTap: () => setState(() => selectedIndex = 0),
+                ),
+                _NavItem(
+                  icon: Icons.format_list_bulleted_rounded,
+                  label: '记录',
+                  selected: selectedIndex == 1,
+                  onTap: () => setState(() => selectedIndex = 1),
+                ),
+                _NavItem(
+                  icon: Icons.show_chart_rounded,
+                  label: '趋势',
+                  selected: selectedIndex == 2,
+                  onTap: () => setState(() => selectedIndex = 2),
+                ),
+                _NavItem(
+                  icon: Icons.auto_awesome_outlined,
+                  label: '助手',
+                  selected: selectedIndex == 3,
+                  onTap: () => setState(() => selectedIndex = 3),
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
-      InfoCard(
-        icon: Icons.water_drop_outlined,
-        title: '饮水',
-        detail: '今天还没有饮水记录',
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => Expanded(
+    child: Semantics(
+      selected: selected,
+      button: true,
+      child: InkWell(
+        onTap: onTap,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(
+              icon,
+              size: 23,
+              color: selected
+                  ? const Color(0xFF1B6249)
+                  : const Color(0xFF7C8880),
+            ),
+            const SizedBox(height: 3),
+            Text(
+              label,
+              style: TextStyle(
+                color: selected
+                    ? const Color(0xFF1B6249)
+                    : const Color(0xFF7C8880),
+                fontSize: 11,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          ],
+        ),
       ),
-      InfoCard(
-        icon: Icons.directions_run_outlined,
-        title: '运动',
-        detail: '今天还没有运动记录',
-      ),
-      InfoCard(icon: Icons.bedtime_outlined, title: '睡眠', detail: '还没有睡眠记录'),
-    ],
+    ),
   );
 }
 
 class RecordsPage extends StatelessWidget {
-  const RecordsPage({super.key});
+  const RecordsPage({super.key, required this.onWaterRecord});
+
+  final VoidCallback onWaterRecord;
 
   @override
   Widget build(BuildContext context) => ListView(
     padding: const EdgeInsets.all(20),
-    children: const [
-      Text('生活记录', style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700)),
-      SizedBox(height: 8),
-      Text('饮食、饮水、运动、睡眠与体重的手动录入将在下一阶段接入。'),
-      SizedBox(height: 24),
-      InfoCard(icon: Icons.restaurant_menu, title: '饮食', detail: '食物与份量'),
-      InfoCard(icon: Icons.water_drop_outlined, title: '饮水', detail: '每次饮水量'),
-      InfoCard(icon: Icons.directions_run, title: '运动', detail: '类型与时长'),
-      InfoCard(icon: Icons.bedtime_outlined, title: '睡眠', detail: '入睡与起床时间'),
+    children: [
+      const Text(
+        '生活记录',
+        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
+      ),
+      const SizedBox(height: 8),
+      const Text('选择项目，查看和添加今天的记录。'),
+      const SizedBox(height: 24),
+      const InfoCard(
+        icon: Icons.restaurant_menu,
+        title: '饮食',
+        detail: '食物与份量 · 开发中',
+      ),
+      InkWell(
+        onTap: onWaterRecord,
+        child: const InfoCard(
+          icon: Icons.water_drop_outlined,
+          title: '饮水',
+          detail: '添加、查看和删除饮水记录',
+        ),
+      ),
+      const InfoCard(
+        icon: Icons.directions_run,
+        title: '运动',
+        detail: '类型与时长 · 开发中',
+      ),
+      const InfoCard(
+        icon: Icons.bedtime_outlined,
+        title: '睡眠',
+        detail: '入睡与起床时间 · 开发中',
+      ),
       InfoCard(
         icon: Icons.monitor_weight_outlined,
         title: '体重',
