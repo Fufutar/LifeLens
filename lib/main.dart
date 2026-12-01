@@ -1,38 +1,132 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'features/exercise/exercise_page.dart';
+import 'features/food/food_page.dart';
+import 'features/food/food_repository.dart';
+import 'features/exercise/exercise_repository.dart';
+import 'features/profile/goal_repository.dart';
+import 'features/profile/goals_page.dart';
+import 'features/profile/profile_page.dart';
+import 'features/profile/profile_repository.dart';
+import 'features/sleep/sleep_page.dart';
+import 'features/sleep/sleep_repository.dart';
 import 'features/today/today_page.dart';
+import 'features/trends/trends_page.dart';
 import 'features/water/water_page.dart';
 import 'features/water/water_repository.dart';
+import 'features/weight/weight_page.dart';
+import 'features/weight/weight_repository.dart';
+import 'ui/tokens.dart';
+import 'ui/widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final waterTotal = await const WaterRepository().totalForDay(DateTime.now());
-  runApp(LifeLensApp(initialWaterTotalMl: waterTotal));
+  final weights = await const WeightRepository().recent(limit: 1);
+  // 内置食物库按版本号导入，版本没变时直接跳过；放在后台，不阻塞首屏
+  const FoodRepository().ensureBuiltin().ignore();
+  runApp(
+    LifeLensApp(
+      initialWaterTotalMl: waterTotal,
+      initialWeight: weights.isEmpty ? null : weights.first,
+    ),
+  );
+}
+
+ThemeData buildTheme() {
+  final scheme = ColorScheme.fromSeed(
+    seedColor: LL.brand,
+    surface: LL.paper,
+  ).copyWith(primary: LL.brand);
+  return ThemeData(
+    useMaterial3: true,
+    colorScheme: scheme,
+    scaffoldBackgroundColor: LL.paper,
+    splashFactory: InkSparkle.splashFactory,
+    appBarTheme: const AppBarTheme(
+      backgroundColor: LL.paper,
+      surfaceTintColor: Colors.transparent,
+      foregroundColor: LL.ink,
+      elevation: 0,
+      scrolledUnderElevation: 0,
+      centerTitle: false,
+      // 返回箭头后标题紧跟，不留 Material 默认的大空隙
+      titleSpacing: 0,
+      titleTextStyle: TextStyle(
+        color: LL.ink,
+        fontSize: 18,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+    filledButtonTheme: FilledButtonThemeData(
+      style: FilledButton.styleFrom(
+        backgroundColor: LL.brand,
+        minimumSize: const Size(64, 52),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+      ),
+    ),
+    inputDecorationTheme: InputDecorationTheme(
+      filled: true,
+      fillColor: LL.surfaceMuted,
+      contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 16),
+      border: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: BorderSide.none,
+      ),
+      focusedBorder: OutlineInputBorder(
+        borderRadius: BorderRadius.circular(16),
+        borderSide: const BorderSide(color: LL.brand, width: 1.5),
+      ),
+    ),
+    dialogTheme: DialogThemeData(
+      backgroundColor: LL.surface,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(24)),
+    ),
+    pageTransitionsTheme: const PageTransitionsTheme(
+      builders: {TargetPlatform.android: FadeForwardsPageTransitionsBuilder()},
+    ),
+  );
 }
 
 class LifeLensApp extends StatelessWidget {
-  const LifeLensApp({super.key, this.initialWaterTotalMl = 0});
+  const LifeLensApp({
+    super.key,
+    this.initialWaterTotalMl = 0,
+    this.initialWeight,
+  });
 
   final int initialWaterTotalMl;
+  final WeightRecord? initialWeight;
 
   @override
   Widget build(BuildContext context) => MaterialApp(
     title: 'LifeLens',
     debugShowCheckedModeBanner: false,
-    theme: ThemeData(
-      useMaterial3: true,
-      colorScheme: ColorScheme.fromSeed(seedColor: const Color(0xFF1B6249)),
-      scaffoldBackgroundColor: homePaper,
+    theme: buildTheme(),
+    // 时间、日期选择器等系统控件用中文
+    locale: const Locale('zh', 'CN'),
+    supportedLocales: const [Locale('zh', 'CN')],
+    localizationsDelegates: GlobalMaterialLocalizations.delegates,
+    home: HomeShell(
+      initialWaterTotalMl: initialWaterTotalMl,
+      initialWeight: initialWeight,
     ),
-    home: HomeShell(initialWaterTotalMl: initialWaterTotalMl),
   );
 }
 
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.initialWaterTotalMl});
+  const HomeShell({
+    super.key,
+    required this.initialWaterTotalMl,
+    this.initialWeight,
+  });
 
   final int initialWaterTotalMl;
+  final WeightRecord? initialWeight;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -41,151 +135,248 @@ class HomeShell extends StatefulWidget {
 class _HomeShellState extends State<HomeShell> {
   int selectedIndex = 0;
   late int waterTotalMl = widget.initialWaterTotalMl;
-  static const titles = ['今日', '记录', '趋势', 'AI 助手'];
+  late WeightRecord? latestWeight = widget.initialWeight;
+  Goals goals = Goals.empty;
+  SleepRecord? lastSleep;
+  List<ExerciseRecord> todayExercise = const [];
+  List<MealItem> todayMeals = const [];
+  int trendsVersion = 0;
 
-  void openSettings() =>
-      Navigator.of(context)
-          .push(MaterialPageRoute<void>(builder: (_) => const SettingsPage()));
+  void select(int index) {
+    if (index == selectedIndex) return;
+    HapticFeedback.selectionClick();
+    // 趋势页只在数据变化时（refresh 里 trendsVersion++）重新计算，切页本身不重查
+    setState(() => selectedIndex = index);
+  }
 
-  Future<void> refreshWaterTotal() async {
-    final total = await const WaterRepository().totalForDay(DateTime.now());
-    if (mounted) setState(() => waterTotalMl = total);
+  @override
+  void initState() {
+    super.initState();
+    refresh();
+  }
+
+  void openSettings() => Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => SettingsPage(onChanged: refresh)),
+  );
+
+  Future<void> refresh() async {
+    final int total;
+    final List<WeightRecord> weights;
+    final Goals g;
+    final List<SleepRecord> sleeps;
+    final List<ExerciseRecord> exercise;
+    final List<MealItem> meals;
+    try {
+      total = await const WaterRepository().totalForDay(DateTime.now());
+      weights = await const WeightRepository().recent(limit: 1);
+      g = await const GoalRepository().load();
+      sleeps = await const SleepRepository().recent(limit: 1);
+      exercise = await const ExerciseRepository().forDay(DateTime.now());
+      meals = await const FoodRepository().itemsForDay(DateTime.now());
+    } catch (_) {
+      // 读取失败时保留当前显示，不让首页崩掉
+      return;
+    }
+    if (mounted) {
+      setState(() {
+        goals = g;
+        lastSleep = sleeps.firstOrNull;
+        todayExercise = exercise;
+        todayMeals = meals;
+        // 目标变了，趋势页的参考线也要跟着变
+        trendsVersion++;
+        waterTotalMl = total;
+        latestWeight = weights.isEmpty ? null : weights.first;
+      });
+    }
   }
 
   void openWater() => Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => WaterPage(onChanged: refresh)),
+  );
+
+  void openWeight() => Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => WeightPage(onChanged: refresh)),
+  );
+
+  void openSleep() => Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => SleepPage(onChanged: refresh)),
+  );
+
+  void openFood([Meal? meal]) => Navigator.of(context).push(
     MaterialPageRoute<void>(
-      builder: (_) => WaterPage(onChanged: refreshWaterTotal),
+      builder: (_) => FoodPage(onChanged: refresh, initialMeal: meal),
     ),
+  );
+
+  void openExercise() => Navigator.of(context).push(
+    MaterialPageRoute<void>(builder: (_) => ExercisePage(onChanged: refresh)),
   );
 
   @override
   Widget build(BuildContext context) {
-    final isToday = selectedIndex == 0;
+    final pages = [
+      TodayPage(
+        onSettings: openSettings,
+        onAssistant: () => select(3),
+        onManualRecord: () => select(1),
+        onWaterRecord: openWater,
+        onWeightRecord: openWeight,
+        onSleepRecord: openSleep,
+        onExerciseRecord: openExercise,
+        onFoodRecord: openFood,
+        onDataChanged: refresh,
+        waterTotalMl: waterTotalMl,
+        goals: goals,
+        latestWeight: latestWeight,
+        lastSleep: lastSleep,
+        todayExercise: todayExercise,
+        todayMeals: todayMeals,
+      ),
+      RecordsPage(
+        onSettings: openSettings,
+        onWaterRecord: openWater,
+        onWeightRecord: openWeight,
+        onSleepRecord: openSleep,
+        onExerciseRecord: openExercise,
+        onFoodRecord: openFood,
+        waterTotalMl: waterTotalMl,
+        latestWeight: latestWeight,
+        lastSleep: lastSleep,
+        todayExerciseMinutes: todayExercise.fold(0, (s, r) => s + r.minutes),
+        todayKcal: todayMeals.fold(0.0, (s, i) => s + (i.nutrients.kcal ?? 0)),
+      ),
+      TrendsPage(dataVersion: trendsVersion, onSettings: openSettings),
+      AssistantPage(onSettings: openSettings),
+    ];
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle(
-        statusBarColor: isToday ? homeInk : homePaper,
-        statusBarIconBrightness: isToday ? Brightness.light : Brightness.dark,
-        systemNavigationBarColor: homePaper,
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        systemNavigationBarColor: LL.surface,
         systemNavigationBarIconBrightness: Brightness.dark,
       ),
       child: Scaffold(
-        backgroundColor: isToday ? homeInk : homePaper,
-        appBar: isToday
-            ? null
-            : AppBar(
-                title: Text(titles[selectedIndex]),
-                backgroundColor: homePaper,
-                actions: [
-                  IconButton(
-                    tooltip: '设置',
-                    icon: const Icon(Icons.tune_rounded),
-                    onPressed: openSettings,
-                  ),
-                ],
-              ),
         body: SafeArea(
-          top: isToday,
           bottom: false,
-          child: IndexedStack(
-            index: selectedIndex,
-            children: [
-              TodayPage(
-                onSettings: openSettings,
-                onAssistant: () => setState(() => selectedIndex = 3),
-                onManualRecord: () => setState(() => selectedIndex = 1),
-                onWaterRecord: openWater,
-                waterTotalMl: waterTotalMl,
-              ),
-              RecordsPage(onWaterRecord: openWater),
-              const TrendsPage(),
-              const AssistantPage(),
-            ],
-          ),
+          // 各页只在第一次打开时建一次，之后保留状态，切换只做淡入。
+          // 以前用 AnimatedSwitcher：切换的 220ms 里新旧两页同时完整布局，
+          // 趋势页还每次重建、重新查库，所以切过去会卡。
+          child: _TabStack(index: selectedIndex, children: pages),
         ),
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Container(
-            height: 67,
-            decoration: const BoxDecoration(
-              color: homePaper,
-              border: Border(top: BorderSide(color: Color(0xFFDCE3DA))),
-            ),
-            child: Row(
-              children: [
-                _NavItem(
-                  icon: Icons.home_outlined,
-                  label: '今日',
-                  selected: selectedIndex == 0,
-                  onTap: () => setState(() => selectedIndex = 0),
-                ),
-                _NavItem(
-                  icon: Icons.format_list_bulleted_rounded,
-                  label: '记录',
-                  selected: selectedIndex == 1,
-                  onTap: () => setState(() => selectedIndex = 1),
-                ),
-                _NavItem(
-                  icon: Icons.show_chart_rounded,
-                  label: '趋势',
-                  selected: selectedIndex == 2,
-                  onTap: () => setState(() => selectedIndex = 2),
-                ),
-                _NavItem(
-                  icon: Icons.auto_awesome_outlined,
-                  label: '助手',
-                  selected: selectedIndex == 3,
-                  onTap: () => setState(() => selectedIndex = 3),
-                ),
-              ],
-            ),
-          ),
-        ),
+        bottomNavigationBar: _NavBar(selected: selectedIndex, onSelect: select),
       ),
     );
   }
 }
 
-class _NavItem extends StatelessWidget {
-  const _NavItem({
-    required this.icon,
-    required this.label,
-    required this.selected,
-    required this.onTap,
-  });
+/// 底栏四页：第一次切到某页时才建它，之后一直保留；当前页 160ms 淡入。
+/// 不可见的页用 Offstage + TickerMode 停掉，不布局、不绘制、不跑动画。
+class _TabStack extends StatefulWidget {
+  const _TabStack({required this.index, required this.children});
 
-  final IconData icon;
-  final String label;
-  final bool selected;
-  final VoidCallback onTap;
+  final int index;
+  final List<Widget> children;
 
   @override
-  Widget build(BuildContext context) => Expanded(
-    child: Semantics(
-      selected: selected,
-      button: true,
-      child: InkWell(
-        onTap: onTap,
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 23,
-              color: selected
-                  ? const Color(0xFF1B6249)
-                  : const Color(0xFF7C8880),
-            ),
-            const SizedBox(height: 3),
-            Text(
-              label,
-              style: TextStyle(
-                color: selected
-                    ? const Color(0xFF1B6249)
-                    : const Color(0xFF7C8880),
-                fontSize: 11,
-                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+  State<_TabStack> createState() => _TabStackState();
+}
+
+class _TabStackState extends State<_TabStack>
+    with SingleTickerProviderStateMixin {
+  late final Set<int> _built = {widget.index};
+  late final _fade = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 160),
+    value: 1,
+  );
+  late final _curve = CurvedAnimation(parent: _fade, curve: Curves.easeOut);
+
+  @override
+  void didUpdateWidget(covariant _TabStack old) {
+    super.didUpdateWidget(old);
+    if (old.index != widget.index) {
+      _built.add(widget.index);
+      _fade.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _fade.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Stack(
+    fit: StackFit.expand,
+    children: [
+      for (var i = 0; i < widget.children.length; i++)
+        if (_built.contains(i))
+          Offstage(
+            offstage: i != widget.index,
+            child: TickerMode(
+              enabled: i == widget.index,
+              // 结构必须固定：每页都套 FadeTransition，只换动画，
+              // 否则切换时包装层增减会让页面状态丢失
+              child: FadeTransition(
+                opacity: i == widget.index ? _curve : kAlwaysCompleteAnimation,
+                child: widget.children[i],
               ),
             ),
+          ),
+    ],
+  );
+}
+
+class _NavBar extends StatelessWidget {
+  const _NavBar({required this.selected, required this.onSelect});
+
+  final int selected;
+  final ValueChanged<int> onSelect;
+
+  static const _items = [
+    (Icons.wb_sunny_outlined, Icons.wb_sunny_rounded, '今日'),
+    (Icons.event_note_outlined, Icons.event_note_rounded, '记录'),
+    (Icons.insights_outlined, Icons.insights_rounded, '趋势'),
+    (Icons.chat_bubble_outline_rounded, Icons.chat_bubble_rounded, '助手'),
+  ];
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: LL.surface,
+      boxShadow: [
+        BoxShadow(
+          color: Color(0x0D1F2A24),
+          blurRadius: 16,
+          offset: Offset(0, -4),
+        ),
+      ],
+    ),
+    child: SafeArea(
+      top: false,
+      child: SizedBox(
+        height: 64,
+        child: Row(
+          children: [
+            for (var i = 0; i < _items.length; i++)
+              Expanded(
+                child: Semantics(
+                  selected: selected == i,
+                  button: true,
+                  label: _items[i].$3,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onSelect(i),
+                    child: _NavItem(
+                      icon: selected == i ? _items[i].$2 : _items[i].$1,
+                      label: _items[i].$3,
+                      selected: selected == i,
+                    ),
+                  ),
+                ),
+              ),
           ],
         ),
       ),
@@ -193,99 +384,398 @@ class _NavItem extends StatelessWidget {
   );
 }
 
-class RecordsPage extends StatelessWidget {
-  const RecordsPage({super.key, required this.onWaterRecord});
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.selected,
+  });
 
-  final VoidCallback onWaterRecord;
+  final IconData icon;
+  final String label;
+  final bool selected;
 
   @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.all(20),
+  Widget build(BuildContext context) => Column(
+    mainAxisAlignment: MainAxisAlignment.center,
     children: [
-      const Text(
-        '生活记录',
-        style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
-      ),
-      const SizedBox(height: 8),
-      const Text('选择项目，查看和添加今天的记录。'),
-      const SizedBox(height: 24),
-      const InfoCard(
-        icon: Icons.restaurant_menu,
-        title: '饮食',
-        detail: '食物与份量 · 开发中',
-      ),
-      InkWell(
-        onTap: onWaterRecord,
-        child: const InfoCard(
-          icon: Icons.water_drop_outlined,
-          title: '饮水',
-          detail: '添加、查看和删除饮水记录',
+      AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        width: selected ? 56 : 40,
+        height: 30,
+        decoration: BoxDecoration(
+          color: selected ? LL.brandSoft : Colors.transparent,
+          borderRadius: BorderRadius.circular(15),
         ),
+        child: Icon(icon, size: 22, color: selected ? LL.brand : LL.inkFaint),
       ),
-      const InfoCard(
-        icon: Icons.directions_run,
-        title: '运动',
-        detail: '类型与时长 · 开发中',
-      ),
-      const InfoCard(
-        icon: Icons.bedtime_outlined,
-        title: '睡眠',
-        detail: '入睡与起床时间 · 开发中',
-      ),
-      InfoCard(
-        icon: Icons.monitor_weight_outlined,
-        title: '体重',
-        detail: '体重变化',
+      const SizedBox(height: 3),
+      AnimatedDefaultTextStyle(
+        duration: const Duration(milliseconds: 220),
+        style: TextStyle(
+          fontSize: 11,
+          color: selected ? LL.brand : LL.inkFaint,
+          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+        ),
+        child: Text(label),
       ),
     ],
   );
 }
 
-class TrendsPage extends StatelessWidget {
-  const TrendsPage({super.key});
+class RecordsPage extends StatelessWidget {
+  const RecordsPage({
+    super.key,
+    required this.onSettings,
+    required this.onWaterRecord,
+    required this.onWeightRecord,
+    required this.onSleepRecord,
+    required this.onExerciseRecord,
+    required this.onFoodRecord,
+    this.waterTotalMl = 0,
+    this.latestWeight,
+    this.lastSleep,
+    this.todayExerciseMinutes = 0,
+    this.todayKcal = 0,
+  });
+
+  final VoidCallback onSettings;
+  final VoidCallback onWaterRecord;
+  final VoidCallback onWeightRecord;
+  final VoidCallback onSleepRecord;
+  final VoidCallback onExerciseRecord;
+  final void Function([Meal? meal]) onFoodRecord;
+  final int waterTotalMl;
+  final WeightRecord? latestWeight;
+  final SleepRecord? lastSleep;
+  final int todayExerciseMinutes;
+  final double todayKcal;
 
   @override
-  Widget build(BuildContext context) => const EmptyPage(
-    icon: Icons.insights_outlined,
-    title: '趋势从记录开始',
-    detail: '本地记录功能完成后，这里会显示日、周、月变化。',
+  Widget build(BuildContext context) => ListView(
+    padding: const EdgeInsets.only(bottom: 28),
+    children: [
+      PageHeader(eyebrow: '添加、查看和修改', title: '记录', onSettings: onSettings),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: LL.gutter),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: _RecordTile(
+                    icon: Icons.water_drop_outlined,
+                    title: '饮水',
+                    value: waterTotalMl == 0 ? '今天还没记' : '今天 $waterTotalMl ml',
+                    color: LL.water,
+                    background: LL.waterSoft,
+                    onTap: onWaterRecord,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _RecordTile(
+                    icon: Icons.monitor_weight_outlined,
+                    title: '体重',
+                    value: latestWeight == null
+                        ? '还没有记录'
+                        : '最近 ${latestWeight!.label} kg',
+                    color: LL.weight,
+                    background: LL.weightSoft,
+                    onTap: onWeightRecord,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _RecordTile(
+                    icon: Icons.bedtime_outlined,
+                    title: '睡眠',
+                    value: lastSleep == null
+                        ? '还没有记录'
+                        : '${relativeDay(lastSleep!.wakeAt)} ${formatSleep(lastSleep!.duration)}',
+                    color: LL.sleep,
+                    background: LL.sleepSoft,
+                    onTap: onSleepRecord,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: _RecordTile(
+                    icon: Icons.directions_run_rounded,
+                    title: '运动',
+                    value: todayExerciseMinutes == 0
+                        ? '今天还没记'
+                        : '今天 $todayExerciseMinutes 分钟',
+                    color: LL.move,
+                    background: LL.moveSoft,
+                    onTap: onExerciseRecord,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 12),
+            Row(
+              children: [
+                Expanded(
+                  child: _RecordTile(
+                    icon: Icons.restaurant_rounded,
+                    title: '饮食',
+                    value: todayKcal == 0
+                        ? '今天还没记'
+                        : '今天 ${todayKcal.round()} kcal',
+                    color: LL.food,
+                    background: LL.foodSoft,
+                    onTap: onFoodRecord,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                const Expanded(child: SizedBox()),
+              ],
+            ),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+class _RecordTile extends StatelessWidget {
+  const _RecordTile({
+    required this.icon,
+    required this.title,
+    required this.value,
+    required this.color,
+    required this.background,
+    required this.onTap,
+  });
+
+  final IconData icon;
+  final String title;
+  final String value;
+  final Color color;
+  final Color background;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) => LLCard(
+    onTap: onTap,
+    padding: const EdgeInsets.all(16),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            IconBadge(icon: icon, color: color, background: background),
+            const Spacer(),
+            const Icon(Icons.add_rounded, color: LL.inkFaint),
+          ],
+        ),
+        const SizedBox(height: 18),
+        Text(title, style: LL.title),
+        const SizedBox(height: 2),
+        Text(
+          value,
+          style: LL.caption,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ],
+    ),
   );
 }
 
 class AssistantPage extends StatelessWidget {
-  const AssistantPage({super.key});
+  const AssistantPage({super.key, required this.onSettings});
+
+  final VoidCallback onSettings;
 
   @override
-  Widget build(BuildContext context) => const EmptyPage(
-    icon: Icons.auto_awesome_outlined,
-    title: 'AI 助手',
-    detail: '本地记录完成后，再接入你选择的模型与自然语言操作。',
+  Widget build(BuildContext context) => ListView(
+    padding: const EdgeInsets.only(bottom: 28),
+    children: [
+      PageHeader(eyebrow: '用说话的方式记录', title: '助手', onSettings: onSettings),
+      Padding(
+        padding: const EdgeInsets.symmetric(horizontal: LL.gutter),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            LLCard(
+              padding: const EdgeInsets.all(20),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('还没有开放', style: LL.title),
+                  const SizedBox(height: 6),
+                  const Text(
+                    '接入你自己的模型 Key 后，可以在这里用一句话记录、查询和修改。例如：',
+                    style: LL.caption,
+                  ),
+                  const SizedBox(height: 14),
+                  for (final line in const [
+                    '早餐两个鸡蛋、一杯牛奶，下午跑了半小时',
+                    '刚才的牛奶改成 250 毫升',
+                    '最近七天蛋白质够吗',
+                  ])
+                    Container(
+                      margin: const EdgeInsets.only(bottom: 8),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 11,
+                      ),
+                      decoration: BoxDecoration(
+                        color: LL.surfaceMuted,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Text(
+                        line,
+                        style: const TextStyle(fontSize: 13, color: LL.inkSoft),
+                      ),
+                    ),
+                  const SizedBox(height: 6),
+                  const Text('每次写入前都会先给你看一遍，确认了才保存。', style: LL.caption),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    ],
   );
 }
 
-class SettingsPage extends StatelessWidget {
-  const SettingsPage({super.key});
+class SettingsPage extends StatefulWidget {
+  const SettingsPage({super.key, required this.onChanged});
+
+  final VoidCallback onChanged;
+
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  Profile _profile = Profile.empty;
+  Goals _goals = Goals.empty;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  Future<void> _load() async {
+    final Profile p;
+    final Goals g;
+    try {
+      p = await const ProfileRepository().load();
+      g = await const GoalRepository().load();
+    } catch (_) {
+      return;
+    }
+    if (mounted) {
+      setState(() {
+        _profile = p;
+        _goals = g;
+      });
+    }
+  }
+
+  void _changed() {
+    _load();
+    widget.onChanged();
+  }
+
+  Future<void> _open(Widget page) =>
+      Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
+
+  String get _goalSummary {
+    final parts = <String>[
+      if (_goals.type != null) _goals.type!.label,
+      if (_goals.targetWeightG != null)
+        '${WeightRepository.formatGrams(_goals.targetWeightG!)} kg',
+      if (!_goals.waterIsDefault) '饮水 ${_goals.waterMl} ml',
+    ];
+    return parts.isEmpty ? '未设置' : parts.join(' · ');
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('设置')),
     body: ListView(
-      padding: const EdgeInsets.all(20),
-      children: const [
-        InfoCard(icon: Icons.person_outline, title: '个人档案', detail: '下一阶段接入'),
-        InfoCard(icon: Icons.flag_outlined, title: '健康目标', detail: '下一阶段接入'),
-        InfoCard(
-          icon: Icons.smart_toy_outlined,
-          title: 'AI 模型',
-          detail: '后续阶段接入',
+      padding: const EdgeInsets.fromLTRB(LL.gutter, 4, LL.gutter, 28),
+      children: [
+        _SettingsGroup(
+          title: '我',
+          items: [
+            InfoCard(
+              icon: Icons.person_outline,
+              title: '个人档案',
+              detail: _profile.summary(DateTime.now().year),
+              onTap: () => _open(ProfilePage(onChanged: _changed)),
+            ),
+            InfoCard(
+              icon: Icons.flag_outlined,
+              title: '健康目标',
+              detail: _goalSummary,
+              onTap: () => _open(GoalsPage(onChanged: _changed)),
+            ),
+          ],
         ),
-        InfoCard(
-          icon: Icons.storage_outlined,
-          title: '数据与备份',
-          detail: '后续阶段接入',
+        const SizedBox(height: 18),
+        const _SettingsGroup(
+          title: '应用',
+          items: [
+            InfoCard(
+              icon: Icons.smart_toy_outlined,
+              title: 'AI 模型',
+              detail: '还没开放',
+            ),
+            InfoCard(
+              icon: Icons.storage_outlined,
+              title: '数据与备份',
+              detail: '还没开放',
+            ),
+          ],
         ),
       ],
     ),
+  );
+}
+
+class _SettingsGroup extends StatelessWidget {
+  const _SettingsGroup({required this.title, required this.items});
+
+  final String title;
+  final List<Widget> items;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Padding(
+        padding: const EdgeInsets.only(bottom: 8),
+        child: Text(title, style: LL.overline),
+      ),
+      LLCard(
+        padding: EdgeInsets.zero,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(LL.rLg),
+          child: Column(
+            children: [
+              for (var i = 0; i < items.length; i++) ...[
+                if (i > 0) const Divider(height: 1, color: LL.line, indent: 68),
+                items[i],
+              ],
+            ],
+          ),
+        ),
+      ),
+    ],
   );
 }
 
@@ -295,37 +785,56 @@ class InfoCard extends StatelessWidget {
     required this.icon,
     required this.title,
     required this.detail,
+    this.onTap,
   });
 
   final IconData icon;
   final String title;
   final String detail;
+  final VoidCallback? onTap;
 
   @override
-  Widget build(BuildContext context) => Card(
-    margin: const EdgeInsets.only(bottom: 12),
+  Widget build(BuildContext context) => InkWell(
+    onTap: onTap,
     child: Padding(
-      padding: const EdgeInsets.all(18),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
       child: Row(
         children: [
-          Icon(icon, size: 28, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(width: 16),
+          IconBadge(
+            icon: icon,
+            color: onTap == null ? LL.inkFaint : LL.brand,
+            background: onTap == null ? LL.surfaceMuted : LL.brandSoft,
+            size: 38,
+          ),
+          const SizedBox(width: 14),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
                   title,
-                  style: const TextStyle(
-                    fontSize: 17,
+                  style: TextStyle(
+                    fontSize: 15,
                     fontWeight: FontWeight.w600,
+                    color: onTap == null ? LL.inkSoft : LL.ink,
                   ),
                 ),
-                const SizedBox(height: 4),
-                Text(detail),
+                const SizedBox(height: 2),
+                Text(
+                  detail,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(fontSize: 12, color: LL.inkFaint),
+                ),
               ],
             ),
           ),
+          if (onTap != null)
+            const Icon(
+              Icons.chevron_right_rounded,
+              color: LL.inkFaint,
+              size: 20,
+            ),
         ],
       ),
     ),
@@ -351,14 +860,16 @@ class EmptyPage extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 64, color: Theme.of(context).colorScheme.primary),
-          const SizedBox(height: 20),
-          Text(
-            title,
-            style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700),
+          IconBadge(
+            icon: icon,
+            color: LL.brand,
+            background: LL.brandSoft,
+            size: 64,
           ),
-          const SizedBox(height: 8),
-          Text(detail, textAlign: TextAlign.center),
+          const SizedBox(height: 18),
+          Text(title, style: LL.title),
+          const SizedBox(height: 6),
+          Text(detail, style: LL.caption, textAlign: TextAlign.center),
         ],
       ),
     ),

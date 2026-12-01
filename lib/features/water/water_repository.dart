@@ -15,12 +15,12 @@ class WaterRecord {
 class WaterRepository {
   const WaterRepository();
 
-  Future<void> add(int amountMl, {DateTime? recordedAt}) async {
+  Future<int> add(int amountMl, {DateTime? recordedAt}) async {
     if (amountMl <= 0 || amountMl > 5000) {
       throw ArgumentError.value(amountMl, 'amountMl', '请输入 1–5000 毫升');
     }
     final db = await AppDatabase.instance.database;
-    await db.insert('water_records', {
+    return db.insert('water_records', {
       'amount_ml': amountMl,
       'recorded_at_ms': (recordedAt ?? DateTime.now()).millisecondsSinceEpoch,
     });
@@ -39,6 +39,27 @@ class WaterRepository {
       where: 'recorded_at_ms >= ? AND recorded_at_ms < ?',
       whereArgs: [start, end],
       orderBy: 'recorded_at_ms DESC, id DESC',
+    );
+    return rows
+        .map(
+          (row) => WaterRecord(
+            id: row['id'] as int,
+            amountMl: row['amount_ml'] as int,
+            recordedAt: DateTime.fromMillisecondsSinceEpoch(
+              row['recorded_at_ms'] as int,
+            ),
+          ),
+        )
+        .toList();
+  }
+
+  /// [start, end) 之间的全部饮水记录，趋势页用
+  Future<List<WaterRecord>> between(DateTime start, DateTime end) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'water_records',
+      where: 'recorded_at_ms >= ? AND recorded_at_ms < ?',
+      whereArgs: [start.millisecondsSinceEpoch, end.millisecondsSinceEpoch],
     );
     return rows
         .map(
