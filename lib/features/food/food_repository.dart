@@ -4,6 +4,7 @@ import 'package:flutter/services.dart' show rootBundle;
 import 'package:sqflite/sqflite.dart';
 
 import '../../data/app_database.dart';
+import 'food_lookup.dart';
 
 const builtinAsset = 'assets/foods_cn6.json';
 const builtinSource = 'cn6';
@@ -191,14 +192,18 @@ class FoodRepository {
     final db = await AppDatabase.instance.database;
     final raw = await rootBundle.loadString(builtinAsset);
     final data = jsonDecode(raw) as Map<String, dynamic>;
-    final version = data['version'] as String;
+    final version = "${data['version']}-daily1";
     final cur = await db.query(
       'kv',
       where: 'key = ?',
       whereArgs: ['foods_version'],
     );
     if (cur.isNotEmpty && cur.first['value'] == version) return;
-    final foods = (data['foods'] as List).cast<List<dynamic>>();
+    final foods = [
+      ...(data['foods'] as List),
+      ...(jsonDecode(await rootBundle.loadString('assets/daily_foods.json'))
+          as List),
+    ].cast<List<dynamic>>();
     await db.transaction((txn) async {
       // 不用 REPLACE：它会先删再插，id 变了，历史和组合里的引用就断了。
       // 也不用 UPSERT 语法：老设备的 SQLite 不支持。先查已有的 code，再分别更新或插入。
@@ -246,26 +251,45 @@ class FoodRepository {
     });
   }
 
-  /// 搜索：自定义食物优先，其次名称以关键词开头、带“代表值”的通用条目，再按名称长短。
   Future<List<Food>> search(String query, {int limit = 40}) async {
-    final q = query.trim();
+    if (foodKey(query).isEmpty || limit <= 0) return [];
     final db = await AppDatabase.instance.database;
-    if (q.isEmpty) return const [];
-    final like = '%${q.replaceAll('%', '').replaceAll('_', '')}%';
-    final rows = await db.rawQuery(
-      '''
-      SELECT * FROM foods
-      WHERE archived = 0 AND name LIKE ?
-      ORDER BY
-        (source = 'custom') DESC,
-        (name LIKE ?) DESC,
-        (name LIKE '%代表值%') DESC,
-        length(name) ASC
-      LIMIT ?
-    ''',
-      [like, '$q%', limit],
+    final index = await db.query(
+      'foods',
+      columns: ['id', 'name', 'source'],
+      where: 'archived = 0',
     );
-    return rows.map(_food).toList();
+    final matches = <({int id, int score, bool custom, int length})>[];
+    for (final row in index) {
+      final name = row['name'] as String;
+      final score = foodMatchScore(name, query);
+      if (score > 0) {
+        matches.add((
+          id: row['id'] as int,
+          score: score,
+          custom: row['source'] == customSource,
+          length: name.length,
+        ));
+      }
+    }
+    matches.sort((a, b) {
+      if (a.score != b.score) return b.score.compareTo(a.score);
+      if (a.custom != b.custom) return a.custom ? -1 : 1;
+      if (a.length != b.length) return a.length.compareTo(b.length);
+      return a.id.compareTo(b.id);
+    });
+    final ids = matches.take(limit).map((m) => m.id).toList();
+    if (ids.isEmpty) return [];
+    final rows = await db.query(
+      'foods',
+      where: 'id IN (${List.filled(ids.length, "?").join(",")})',
+      whereArgs: ids,
+    );
+    final byId = {for (final r in rows) r['id']: _food(r)};
+    return [
+      for (final id in ids)
+        if (byId[id] != null) byId[id]!,
+    ];
   }
 
   /// 最近吃过的食物，按最后一次出现排序，用于“常吃”

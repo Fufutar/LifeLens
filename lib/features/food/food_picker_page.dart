@@ -67,6 +67,7 @@ class _FoodPickerPageState extends State<FoodPickerPage> {
         _custom = custom;
         _templates = templates;
       });
+      if (_query.text.isNotEmpty) _onQuery(_query.text);
     }
   }
 
@@ -74,7 +75,7 @@ class _FoodPickerPageState extends State<FoodPickerPage> {
     _debounce?.cancel();
     _debounce = Timer(const Duration(milliseconds: 180), () async {
       final r = await _repo.search(q);
-      if (mounted) {
+      if (mounted && _query.text == q) {
         setState(() {
           _results = r;
           _searched = q.trim().isNotEmpty;
