@@ -258,7 +258,7 @@ class _FoodPageState extends State<FoodPage> {
               const SizedBox(height: 14),
             ],
           const Text(
-            '营养数据来自《中国食物成分表标准版（第6版）》的公开识别版，按可食部计算，仅供参考。'
+            '食材参考《中国食物成分表》第 6 版。八大菜系菜品采用 Guan 等人的研究配方估算（Figshare 32721765 v2，CC BY 4.0）。'
             '标“—”的是原表未测定，不按 0 算。',
             style: TextStyle(fontSize: 11, height: 1.5, color: LL.inkFaint),
           ),

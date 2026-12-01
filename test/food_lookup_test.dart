@@ -8,6 +8,33 @@ import 'package:lifelens/features/food/food_lookup.dart';
 import 'package:lifelens/features/food/food_repository.dart';
 
 void main() {
+  test('broad meat queries include related cuts below direct matches', () {
+    final direct = foodMatchScore('鸡肉（代表值）', '鸡肉');
+    for (final name in ['鸡胸脯肉', '香煎鸡胸肉', '鸡腿肉', '宫保鸡丁']) {
+      final related = foodMatchScore(name, '鸡肉');
+      expect(related, greaterThan(0), reason: name);
+      expect(related, lessThan(direct), reason: name);
+    }
+    expect(foodMatchScore('火鸡胸脯肉', '鸡胸肉'), 0);
+    expect(foodMatchScore('鸡蛋', '鸡肉'), 0);
+    expect(foodMatchScore('牛腱子', '牛肉'), greaterThan(0));
+  });
+  test('regional catalogue has 320 stable ids and reference nutrition', () {
+    final data = jsonDecode(
+      File('assets/regional_dishes.json').readAsStringSync(),
+    );
+    final foods = data['foods'] as List;
+    expect(foods.length, 320);
+    expect(foods.map((row) => row[0]).toSet().length, 320);
+    expect(
+      foods.firstWhere((row) => row[1] == '宫保鸡丁')[4],
+      closeTo(250.65, .01),
+    );
+    expect(
+      foods.any((row) => foodMatchScore(row[1] as String, '鸡肉') > 0),
+      isTrue,
+    );
+  });
   test('bundled catalogue finds everyday dishes and distinguishes poultry', () {
     final raw = jsonDecode(File('assets/foods_cn6.json').readAsStringSync());
     final daily =

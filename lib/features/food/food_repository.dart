@@ -192,7 +192,10 @@ class FoodRepository {
     final db = await AppDatabase.instance.database;
     final raw = await rootBundle.loadString(builtinAsset);
     final data = jsonDecode(raw) as Map<String, dynamic>;
-    final version = "${data['version']}-daily1";
+    final regional = jsonDecode(
+      await rootBundle.loadString('assets/regional_dishes.json'),
+    ) as Map<String, dynamic>;
+    final version = "${data['version']}-daily1-${regional['version']}";
     final cur = await db.query(
       'kv',
       where: 'key = ?',
@@ -201,6 +204,7 @@ class FoodRepository {
     if (cur.isNotEmpty && cur.first['value'] == version) return;
     final foods = [
       ...(data['foods'] as List),
+      ...(regional['foods'] as List),
       ...(jsonDecode(await rootBundle.loadString('assets/daily_foods.json'))
           as List),
     ].cast<List<dynamic>>();
@@ -252,7 +256,8 @@ class FoodRepository {
   }
 
   Future<List<Food>> search(String query, {int limit = 40}) async {
-    if (foodKey(query).isEmpty || limit <= 0) return [];
+    final queryKey = foodKey(query);
+    if (queryKey.isEmpty || limit <= 0) return [];
     final db = await AppDatabase.instance.database;
     final index = await db.query(
       'foods',
@@ -262,7 +267,7 @@ class FoodRepository {
     final matches = <({int id, int score, bool custom, int length})>[];
     for (final row in index) {
       final name = row['name'] as String;
-      final score = foodMatchScore(name, query);
+      final score = foodMatchKey(foodKey(name), queryKey);
       if (score > 0) {
         matches.add((
           id: row['id'] as int,
