@@ -114,6 +114,17 @@ class SleepRepository {
     await db.delete('sleep_records', where: 'id = ?', whereArgs: [id]);
   }
 
+  Future<SleepRecord?> byId(int id) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'sleep_records',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : _fromRow(rows.first);
+  }
+
   /// 醒来时间在 [start, end) 之间的睡眠，趋势页用
   Future<List<SleepRecord>> wokeBetween(DateTime start, DateTime end) async {
     final db = await AppDatabase.instance.database;

@@ -2,12 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'features/assistant/assistant_page.dart';
+import 'features/assistant/assistant_config.dart';
+import 'features/assistant/assistant_config_store.dart';
 import 'features/exercise/exercise_page.dart';
 import 'features/food/food_page.dart';
 import 'features/food/food_repository.dart';
 import 'features/exercise/exercise_repository.dart';
 import 'features/profile/goal_repository.dart';
 import 'features/profile/goals_page.dart';
+import 'features/profile/data_backup_page.dart';
 import 'features/profile/profile_page.dart';
 import 'features/profile/profile_repository.dart';
 import 'features/sleep/sleep_page.dart';
@@ -141,6 +145,7 @@ class _HomeShellState extends State<HomeShell> {
   List<ExerciseRecord> todayExercise = const [];
   List<MealItem> todayMeals = const [];
   int trendsVersion = 0;
+  int assistantConfigVersion = 0;
 
   void select(int index) {
     if (index == selectedIndex) return;
@@ -156,7 +161,14 @@ class _HomeShellState extends State<HomeShell> {
   }
 
   void openSettings() => Navigator.of(context).push(
-    MaterialPageRoute<void>(builder: (_) => SettingsPage(onChanged: refresh)),
+    MaterialPageRoute<void>(
+      builder: (_) => SettingsPage(
+        onChanged: refresh,
+        onAssistantConfigChanged: () {
+          if (mounted) setState(() => assistantConfigVersion++);
+        },
+      ),
+    ),
   );
 
   Future<void> refresh() async {
@@ -247,7 +259,10 @@ class _HomeShellState extends State<HomeShell> {
         todayKcal: todayMeals.fold(0.0, (s, i) => s + (i.nutrients.kcal ?? 0)),
       ),
       TrendsPage(dataVersion: trendsVersion, onSettings: openSettings),
-      AssistantPage(onSettings: openSettings),
+      AssistantPage(
+        onSettings: openSettings,
+        configVersion: assistantConfigVersion,
+      ),
     ];
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: const SystemUiOverlayStyle(
@@ -590,69 +605,15 @@ class _RecordTile extends StatelessWidget {
   );
 }
 
-class AssistantPage extends StatelessWidget {
-  const AssistantPage({super.key, required this.onSettings});
-
-  final VoidCallback onSettings;
-
-  @override
-  Widget build(BuildContext context) => ListView(
-    padding: const EdgeInsets.only(bottom: 28),
-    children: [
-      PageHeader(eyebrow: '用说话的方式记录', title: '助手', onSettings: onSettings),
-      Padding(
-        padding: const EdgeInsets.symmetric(horizontal: LL.gutter),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            LLCard(
-              padding: const EdgeInsets.all(20),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text('还没有开放', style: LL.title),
-                  const SizedBox(height: 6),
-                  const Text(
-                    '接入你自己的模型 Key 后，可以在这里用一句话记录、查询和修改。例如：',
-                    style: LL.caption,
-                  ),
-                  const SizedBox(height: 14),
-                  for (final line in const [
-                    '早餐两个鸡蛋、一杯牛奶，下午跑了半小时',
-                    '刚才的牛奶改成 250 毫升',
-                    '最近七天蛋白质够吗',
-                  ])
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 8),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 14,
-                        vertical: 11,
-                      ),
-                      decoration: BoxDecoration(
-                        color: LL.surfaceMuted,
-                        borderRadius: BorderRadius.circular(14),
-                      ),
-                      child: Text(
-                        line,
-                        style: const TextStyle(fontSize: 13, color: LL.inkSoft),
-                      ),
-                    ),
-                  const SizedBox(height: 6),
-                  const Text('每次写入前都会先给你看一遍，确认了才保存。', style: LL.caption),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    ],
-  );
-}
-
 class SettingsPage extends StatefulWidget {
-  const SettingsPage({super.key, required this.onChanged});
+  const SettingsPage({
+    super.key,
+    required this.onChanged,
+    required this.onAssistantConfigChanged,
+  });
 
   final VoidCallback onChanged;
+  final VoidCallback onAssistantConfigChanged;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -661,6 +622,7 @@ class SettingsPage extends StatefulWidget {
 class _SettingsPageState extends State<SettingsPage> {
   Profile _profile = Profile.empty;
   Goals _goals = Goals.empty;
+  AssistantConfig _assistantConfig = AssistantConfig.empty;
 
   @override
   void initState() {
@@ -671,9 +633,11 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _load() async {
     final Profile p;
     final Goals g;
+    final AssistantConfig ai;
     try {
       p = await const ProfileRepository().load();
       g = await const GoalRepository().load();
+      ai = await const AssistantConfigStore().load() ?? AssistantConfig.empty;
     } catch (_) {
       return;
     }
@@ -681,6 +645,7 @@ class _SettingsPageState extends State<SettingsPage> {
       setState(() {
         _profile = p;
         _goals = g;
+        _assistantConfig = ai;
       });
     }
   }
@@ -701,6 +666,27 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!_goals.waterIsDefault) '饮水 ${_goals.waterMl} ml',
     ];
     return parts.isEmpty ? '未设置' : parts.join(' · ');
+  }
+
+  String get _aiModelSummary {
+    if (!_assistantConfig.isReady) return '未配置';
+    final preset = providerById(_assistantConfig.providerId);
+    final label = _assistantConfig.providerId == 'custom'
+        ? '自定义模型'
+        : preset.label;
+    return '$label · ${_assistantConfig.modelId}';
+  }
+
+  Future<void> _openAiModel() async {
+    final saved = await openAssistantConfigSheet(
+      context,
+      initial: _assistantConfig,
+    );
+    if (saved == null) return;
+    await const AssistantConfigStore().save(saved);
+    if (!mounted) return;
+    setState(() => _assistantConfig = saved);
+    widget.onAssistantConfigChanged();
   }
 
   @override
@@ -727,18 +713,20 @@ class _SettingsPageState extends State<SettingsPage> {
           ],
         ),
         const SizedBox(height: 18),
-        const _SettingsGroup(
+        _SettingsGroup(
           title: '应用',
           items: [
             InfoCard(
               icon: Icons.smart_toy_outlined,
               title: 'AI 模型',
-              detail: '还没开放',
+              detail: _aiModelSummary,
+              onTap: _openAiModel,
             ),
             InfoCard(
               icon: Icons.storage_outlined,
               title: '数据与备份',
-              detail: '还没开放',
+              detail: '查看配置与数据位置',
+              onTap: () => _open(const DataBackupPage()),
             ),
           ],
         ),

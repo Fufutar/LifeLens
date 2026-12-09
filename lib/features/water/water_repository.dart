@@ -96,4 +96,23 @@ class WaterRepository {
       whereArgs: [id],
     );
   }
+
+  Future<WaterRecord?> byId(int id) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'water_records',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isEmpty
+        ? null
+        : WaterRecord(
+            id: rows.first['id'] as int,
+            amountMl: rows.first['amount_ml'] as int,
+            recordedAt: DateTime.fromMillisecondsSinceEpoch(
+              rows.first['recorded_at_ms'] as int,
+            ),
+          );
+  }
 }

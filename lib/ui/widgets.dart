@@ -354,6 +354,8 @@ void showLLToast(BuildContext context, String message, {VoidCallback? onUndo}) {
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
       margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
       duration: const Duration(seconds: 3),
+      // 有撤销按钮时默认会一直挂着，这里强制 3 秒后自动消失。
+      persist: false,
       action: onUndo == null
           ? null
           : SnackBarAction(

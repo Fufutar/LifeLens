@@ -55,19 +55,10 @@ class _WaterPageState extends State<WaterPage> {
     if (_saving) return;
     setState(() => _saving = true);
     try {
-      final id = await _repository.add(amount);
+      await _repository.add(amount);
       HapticFeedback.lightImpact();
       await _changed();
-      if (mounted) {
-        showLLToast(
-          context,
-          '已记录 $amount 毫升',
-          onUndo: () async {
-            await _repository.delete(id);
-            await _changed();
-          },
-        );
-      }
+      if (mounted) showLLToast(context, '已记录 $amount 毫升');
     } catch (_) {
       if (mounted) showLLToast(context, '保存失败，请重试');
     } finally {

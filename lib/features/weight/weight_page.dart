@@ -50,19 +50,10 @@ class _WeightPageState extends State<WeightPage> {
     );
     if (kilograms == null) return;
     try {
-      final id = await _repository.add(kilograms);
+      await _repository.add(kilograms);
       HapticFeedback.lightImpact();
       await _changed();
-      if (mounted) {
-        showLLToast(
-          context,
-          '体重已保存',
-          onUndo: () async {
-            await _repository.delete(id);
-            await _changed();
-          },
-        );
-      }
+      if (mounted) showLLToast(context, '体重已保存');
     } catch (_) {
       if (mounted) showLLToast(context, '保存失败，请重试');
     }

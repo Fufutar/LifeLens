@@ -70,36 +70,24 @@ class _FoodPageState extends State<FoodPage> {
     );
     if (r == null || !mounted) return;
     try {
-      final List<int> ids;
       String msg;
       if (r is TemplateItem) {
-        ids = [
-          await _repo.addItem(
-            day: _day,
-            meal: meal,
-            food: r.food,
-            grams: r.grams,
-          ),
-        ];
+        await _repo.addItem(
+          day: _day,
+          meal: meal,
+          food: r.food,
+          grams: r.grams,
+        );
         msg = '已加入 ${r.food.displayName} ${fmtG(r.grams)}g';
       } else if (r is MealTemplate) {
-        ids = await _repo.addItems(day: _day, meal: meal, items: r.items);
+        await _repo.addItems(day: _day, meal: meal, items: r.items);
         msg = '已加入“${r.name}” ${r.items.length} 样';
       } else {
         return;
       }
       HapticFeedback.lightImpact();
       await _changed();
-      if (mounted) {
-        showLLToast(
-          context,
-          msg,
-          onUndo: () async {
-            await _repo.deleteItems(ids);
-            await _changed();
-          },
-        );
-      }
+      if (mounted) showLLToast(context, msg);
     } catch (_) {
       if (mounted) showLLToast(context, '保存失败，请重试');
     }

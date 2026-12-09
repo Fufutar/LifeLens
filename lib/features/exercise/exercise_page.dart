@@ -1008,40 +1008,6 @@ class _CustomExerciseSheetState extends State<_CustomExerciseSheet> {
           errorText: _error,
         ),
       ),
-      const SizedBox(height: 10),
-      // AI 估算入口：未接入模型时如实说明，不假装能用
-      Pressable(
-        onTap: () => showLLToast(context, '在 设置 → AI 模型 配置好后可用'),
-        child: Container(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-          decoration: BoxDecoration(
-            color: LL.surfaceMuted,
-            borderRadius: BorderRadius.circular(14),
-          ),
-          child: const Row(
-            children: [
-              Icon(Icons.edit_note_rounded, size: 20, color: LL.inkFaint),
-              SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      '用一句话描述，让 AI 估算',
-                      style: TextStyle(fontSize: 14, color: LL.inkSoft),
-                    ),
-                    SizedBox(height: 2),
-                    Text(
-                      '需要先配置模型。现在可以先手动填。',
-                      style: TextStyle(fontSize: 11, color: LL.inkFaint),
-                    ),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
       const SizedBox(height: 16),
       FilledButton(onPressed: _saving ? null : _save, child: const Text('保存')),
     ],

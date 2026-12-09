@@ -71,4 +71,23 @@ class WeightRepository {
     final db = await AppDatabase.instance.database;
     await db.delete('weight_records', where: 'id = ?', whereArgs: [id]);
   }
+
+  Future<WeightRecord?> byId(int id) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'weight_records',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isEmpty
+        ? null
+        : WeightRecord(
+            id: rows.first['id'] as int,
+            grams: rows.first['weight_g'] as int,
+            recordedAt: DateTime.fromMillisecondsSinceEpoch(
+              rows.first['recorded_at_ms'] as int,
+            ),
+          );
+  }
 }

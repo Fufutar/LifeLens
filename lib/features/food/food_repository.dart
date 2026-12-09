@@ -439,11 +439,26 @@ class FoodRepository {
     return ids;
   }
 
-  /// 改克数或餐次。克数变了按原食物重新算营养；食物已不存在就按比例缩放旧快照。
-  Future<void> updateItem(MealItem item, {double? grams, Meal? meal}) async {
+  /// 改克数、餐次、食物或日期。克数或食物变了会重新计算营养；
+  /// 原食物已不存在且没指定新食物时，按比例缩放旧快照。
+  Future<void> updateItem(
+    MealItem item, {
+    double? grams,
+    Meal? meal,
+    int? foodId,
+    DateTime? day,
+  }) async {
     final g = grams ?? item.grams;
     _checkGrams(g);
-    final food = item.foodId == null ? null : await byId(item.foodId!);
+    final Food? food;
+    if (foodId != null) {
+      food = await byId(foodId);
+      if (food == null) {
+        throw ArgumentError.value(foodId, 'foodId', '食物不存在');
+      }
+    } else {
+      food = item.foodId == null ? null : await byId(item.foodId!);
+    }
     final n = food != null
         ? food.forGrams(g)
         : item.nutrients.scale(g / item.grams);
@@ -451,8 +466,11 @@ class FoodRepository {
     await db.update(
       'meal_items',
       {
+        'day': day != null ? dayKey(day) : dayKey(item.day),
         'grams': g,
         'meal': (meal ?? item.meal).name,
+        'food_id': food?.id ?? item.foodId,
+        'name': food?.displayName ?? item.name,
         'kcal': n.kcal,
         'protein': n.protein,
         'fat': n.fat,
@@ -510,6 +528,28 @@ class FoodRepository {
       orderBy: 'created_at_ms ASC, id ASC',
     );
     return rows.map(_item).toList();
+  }
+
+  /// 最近若干条饮食记录，给 AI 工具定位“刚才的牛奶”这类指代用。
+  Future<List<MealItem>> recentItems({int limit = 30}) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'meal_items',
+      orderBy: 'created_at_ms DESC, id DESC',
+      limit: limit,
+    );
+    return rows.map(_item).toList();
+  }
+
+  Future<MealItem?> itemById(int id) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'meal_items',
+      where: 'id = ?',
+      whereArgs: [id],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : _item(rows.first);
   }
 
   // ---- 固定组合 ----

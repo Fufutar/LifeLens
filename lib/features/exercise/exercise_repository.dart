@@ -189,6 +189,12 @@ class ExerciseRepository {
     await db.delete('exercise_records', where: 'id = ?', whereArgs: [id]);
   }
 
+  Future<ExerciseRecord?> byId(int id) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.rawQuery('$_select WHERE r.id = ?', [id]);
+    return rows.isEmpty ? null : _fromRow(rows.first);
+  }
+
   static const _select = '''
     SELECT r.*, c.name AS custom_name FROM exercise_records r
     LEFT JOIN custom_exercises c ON c.id = r.custom_id
@@ -256,6 +262,26 @@ class ExerciseRepository {
           ),
         )
         .toList();
+  }
+
+  Future<CustomExercise?> customById(int id) async {
+    final db = await AppDatabase.instance.database;
+    final rows = await db.query(
+      'custom_exercises',
+      where: 'id = ? AND archived = 0',
+      whereArgs: [id],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    final r = rows.first;
+    return CustomExercise(
+      id: r['id'] as int,
+      name: r['name'] as String,
+      mode: r['kcal_mode'] == KcalMode.perSession.db
+          ? KcalMode.perSession
+          : KcalMode.perMinute,
+      value: (r['kcal_value'] as num).toDouble(),
+    );
   }
 
   Future<int> addCustom(String name, KcalMode mode, double value) async {

@@ -48,17 +48,10 @@ class TodayPage extends StatelessWidget {
 
   Future<void> _quickWater(BuildContext context, int amount) async {
     try {
-      final id = await const WaterRepository().add(amount);
+      await const WaterRepository().add(amount);
       await onDataChanged();
       if (!context.mounted) return;
-      showLLToast(
-        context,
-        '已记录 $amount 毫升',
-        onUndo: () async {
-          await const WaterRepository().delete(id);
-          await onDataChanged();
-        },
-      );
+      showLLToast(context, '已记录 $amount 毫升');
     } catch (_) {
       if (context.mounted) showLLToast(context, '保存失败，请重试');
     }

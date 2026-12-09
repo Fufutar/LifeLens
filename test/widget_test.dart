@@ -10,7 +10,7 @@ void main() {
 
     await tester.tap(find.byKey(const Key('assistant-entry')));
     await tester.pumpAndSettle();
-    expect(find.text('还没有开放'), findsOneWidget);
+    expect(find.text('先接入模型'), findsOneWidget);
 
     await tester.tap(find.text('记录').last);
     await tester.pumpAndSettle();
