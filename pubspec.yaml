@@ -39,7 +39,7 @@ dependencies:
   sqflite: ^2.4.5
   path: ^1.9.1
   http: ^1.6.0
-
+  flutter_markdown_plus: ^1.0.12
 dev_dependencies:
   flutter_test:
     sdk: flutter

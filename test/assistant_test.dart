@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:lifelens/features/assistant/assistant_agent.dart';
 import 'package:lifelens/features/assistant/assistant_client.dart';
 import 'package:lifelens/features/assistant/assistant_config.dart';
 import 'package:lifelens/features/assistant/assistant_tools.dart';
@@ -206,5 +207,160 @@ void main() {
     expect(reply.toolCalls, hasLength(1));
     expect(reply.toolCalls.first.name, 'find_food_record');
     expect(reply.toolCalls.first.arguments['query'], '牛奶');
+  });
+
+  test('assistant tools cover stats, goals, profile, and meal templates', () {
+    final names = assistantToolDefinitions()
+        .map((d) => (d['function'] as Map<String, dynamic>)['name'])
+        .toList();
+    expect(names, containsAll([
+      'list_meal_templates',
+      'apply_meal_template',
+      'get_daily_summary',
+      'get_date_range_stats',
+      'get_goal',
+      'set_goal',
+      'get_profile',
+      'update_profile',
+    ]));
+  });
+
+  test('provider presets use verified default model IDs', () {
+    expect(providerById('deepseek').defaultModel, 'deepseek-chat');
+    expect(providerById('kimi').defaultModel, 'moonshot-v1-8k');
+    expect(providerById('qwen').defaultModel, 'qwen-plus');
+  });
+
+  test('system prompt injects current local date, weekday, and time', () {
+    final prompt = AssistantAgent.buildSystemPrompt(
+      DateTime(2026, 12, 9, 14, 5),
+    );
+    expect(prompt, contains('2026-12-09'));
+    expect(prompt, contains('周三'));
+    expect(prompt, contains('14:05'));
+  });
+
+  test('agent batches confirmations, preserves tool_call_id order, and reports didMutate', () async {
+    var turn = 0;
+    List<dynamic>? secondRequestMessages;
+    final client = AssistantClient(
+      client: MockClient((request) async {
+        turn++;
+        final body = jsonDecode(request.body) as Map<String, dynamic>;
+        if (turn == 1) {
+          return http.Response(
+            jsonEncode({
+              'choices': [
+                {
+                  'message': {
+                    'content': '',
+                    'tool_calls': [
+                      {
+                        'id': 'call_read',
+                        'type': 'function',
+                        'function': {
+                          'name': 'get_goal',
+                          'arguments': '{}',
+                        },
+                      },
+                      {
+                        'id': 'call_w1',
+                        'type': 'function',
+                        'function': {
+                          'name': 'add_water_record',
+                          'arguments': '{"amount_ml":300}',
+                        },
+                      },
+                      {
+                        'id': 'call_w2',
+                        'type': 'function',
+                        'function': {
+                          'name': 'set_goal',
+                          'arguments': '{"water_ml":2200}',
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        secondRequestMessages = body['messages'] as List<dynamic>;
+        return http.Response(
+          jsonEncode({
+            'choices': [
+              {
+                'message': {'content': '已记下 300ml 饮水，目标未修改。'},
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }),
+    );
+
+    var confirmCalls = 0;
+    final statuses = <String>[];
+    final agent = AssistantAgent(
+      client: client,
+      actionBuilder: (name, args) async => switch (name) {
+        'get_goal' => AgentToolAction(
+            name: name,
+            args: args,
+            description: '查看健康目标',
+          ),
+        'add_water_record' => AgentToolAction(
+            name: name,
+            args: args,
+            description: '新增饮水 300ml',
+            requiresConfirmation: true,
+          ),
+        'set_goal' => AgentToolAction(
+            name: name,
+            args: args,
+            description: '更新健康目标：每日饮水 → 2200 ml',
+            requiresConfirmation: true,
+          ),
+        _ => null,
+      },
+      actionExecutor: (action) async => jsonEncode({'ok': true, 'name': action.name}),
+    );
+
+    final result = await agent.run(
+      config: _config(),
+      messages: const [ChatMessage('user', '喝了300ml水，顺便把饮水目标改2200')],
+      confirmBatch: (actions) async {
+        confirmCalls++;
+        expect(actions.map((a) => a.name).toList(), [
+          'add_water_record',
+          'set_goal',
+        ]);
+        // 只勾选第一项，取消第二项
+        return [true, false];
+      },
+      onStatus: statuses.add,
+      now: DateTime(2026, 12, 9, 14, 30),
+    );
+
+    expect(confirmCalls, 1);
+    expect(result.didMutate, isTrue);
+    expect(result.executedActions, ['新增饮水 300ml']);
+    expect(statuses, isNotEmpty);
+
+    // 验证回填给模型的 tool 消息按原 call_id 顺序排列
+    final toolMsgs = secondRequestMessages!
+        .whereType<Map<String, dynamic>>()
+        .where((m) => m['role'] == 'tool')
+        .toList();
+    expect(toolMsgs.map((m) => m['tool_call_id']).toList(), [
+      'call_read',
+      'call_w1',
+      'call_w2',
+    ]);
+    expect(toolMsgs[2]['content'], contains('取消'));
   });
 }

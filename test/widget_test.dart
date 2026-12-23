@@ -6,11 +6,18 @@ import 'package:lifelens/ui/tokens.dart';
 void main() {
   testWidgets('main navigation and settings open', (tester) async {
     await tester.pumpWidget(const LifeLensApp());
-    expect(find.byKey(const Key('assistant-entry')), findsOneWidget);
-
-    await tester.tap(find.byKey(const Key('assistant-entry')));
+    // 顶部营养方案卡默认可见
+    expect(find.text('设置营养方案'), findsOneWidget);
+    // 底部 Lens 助手入口需滚动到可见区域后再点击
+    final assistantEntry = find.byKey(const Key('assistant-entry'));
+    await tester.ensureVisible(assistantEntry);
     await tester.pumpAndSettle();
-    expect(find.text('先接入模型'), findsOneWidget);
+    expect(assistantEntry, findsOneWidget);
+
+    await tester.tap(assistantEntry);
+    await tester.pumpAndSettle();
+    expect(find.text('Lens'), findsWidgets);
+    expect(find.text('先去设置里配置模型'), findsOneWidget);
 
     await tester.tap(find.text('记录').last);
     await tester.pumpAndSettle();
@@ -19,6 +26,8 @@ void main() {
     await tester.tap(find.byTooltip('设置'));
     await tester.pumpAndSettle();
     expect(find.text('个人档案'), findsOneWidget);
+    expect(find.text('助手形象'), findsOneWidget);
+    expect(find.text('用量与预警'), findsOneWidget);
   });
 
   test('relative day labels', () {

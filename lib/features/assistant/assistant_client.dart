@@ -63,12 +63,36 @@ class AssistantToolCall {
   };
 }
 
+class TokenUsage {
+  const TokenUsage({
+    this.promptTokens = 0,
+    this.completionTokens = 0,
+    this.totalTokens = 0,
+  });
+
+  final int promptTokens, completionTokens, totalTokens;
+
+  bool get hasData =>
+      totalTokens > 0 || promptTokens > 0 || completionTokens > 0;
+
+  TokenUsage operator +(TokenUsage other) => TokenUsage(
+    promptTokens: promptTokens + other.promptTokens,
+    completionTokens: completionTokens + other.completionTokens,
+    totalTokens: totalTokens + other.totalTokens,
+  );
+}
+
 /// 一次非流式补全的结果：可能只有文字，也可能带工具调用。
 class AssistantReply {
-  const AssistantReply({required this.content, required this.toolCalls});
+  const AssistantReply({
+    required this.content,
+    required this.toolCalls,
+    this.usage,
+  });
 
   final String content;
   final List<AssistantToolCall> toolCalls;
+  final TokenUsage? usage;
 
   ChatMessage toMessage() => ChatMessage(
     'assistant',
@@ -164,6 +188,53 @@ class AssistantClient {
     return AssistantReply(
       content: content is String ? content : '',
       toolCalls: toolCalls,
+      usage: _parseUsage(decoded['usage']),
+    );
+  }
+
+  TokenUsage? _parseUsage(Object? raw) {
+    if (raw is! Map<String, dynamic>) return null;
+    final prompt = (raw['prompt_tokens'] as num?)?.toInt() ?? 0;
+    final completion = (raw['completion_tokens'] as num?)?.toInt() ?? 0;
+    return TokenUsage(
+      promptTokens: prompt,
+      completionTokens: completion,
+      totalTokens: (raw['total_tokens'] as num?)?.toInt() ?? prompt + completion,
+    );
+  }
+
+  Future<double> fetchDeepSeekBalance(AssistantConfig config) async {
+    if (config.apiKey.trim().isEmpty) {
+      throw const AssistantApiException(
+        AssistantApiError.noConfig,
+        '请先填写 DeepSeek API Key',
+      );
+    }
+    final request = http.Request(
+      'GET',
+      Uri.parse('https://api.deepseek.com/user/balance'),
+    )..headers.addAll(_headers(config));
+    final response = await _send(request);
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      final infos = decoded is Map<String, dynamic>
+          ? decoded['balance_infos']
+          : null;
+      if (infos is List && infos.isNotEmpty) {
+        final entry = infos.firstWhere(
+          (info) => info is Map && info['currency'] == 'CNY',
+          orElse: () => infos.first,
+        );
+        final raw = entry is Map ? entry['total_balance'] : null;
+        final balance = raw is String ? double.tryParse(raw) : null;
+        if (balance != null && balance.isFinite) return balance;
+      }
+    } on FormatException {
+      // Use the same user-facing message for malformed JSON and invalid data.
+    }
+    throw const AssistantApiException(
+      AssistantApiError.parse,
+      '无法读取 DeepSeek 余额，请稍后重试',
     );
   }
 

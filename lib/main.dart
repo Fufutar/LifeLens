@@ -5,6 +5,11 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'features/assistant/assistant_page.dart';
 import 'features/assistant/assistant_config.dart';
 import 'features/assistant/assistant_config_store.dart';
+import 'features/assistant/lens_persona.dart';
+import 'features/assistant/memory_page.dart';
+import 'features/assistant/persona_page.dart';
+import 'features/assistant/usage_page.dart';
+import 'features/assistant/usage_repository.dart';
 import 'features/exercise/exercise_page.dart';
 import 'features/food/food_page.dart';
 import 'features/food/food_repository.dart';
@@ -12,6 +17,7 @@ import 'features/exercise/exercise_repository.dart';
 import 'features/profile/goal_repository.dart';
 import 'features/profile/goals_page.dart';
 import 'features/profile/data_backup_page.dart';
+import 'features/profile/demo_data_seeder.dart';
 import 'features/profile/profile_page.dart';
 import 'features/profile/profile_repository.dart';
 import 'features/sleep/sleep_page.dart';
@@ -27,6 +33,8 @@ import 'ui/widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // 一次性导入近 21 天体验与答辩演示数据（幂等，已导入过会自动跳过，不碰 API Key/形象）
+  await DemoDataSeeder.seedOnceIfNeeded();
   final waterTotal = await const WaterRepository().totalForDay(DateTime.now());
   final weights = await const WeightRepository().recent(limit: 1);
   // 内置食物库按版本号导入，版本没变时直接跳过；放在后台，不阻塞首屏
@@ -167,6 +175,7 @@ class _HomeShellState extends State<HomeShell> {
         onAssistantConfigChanged: () {
           if (mounted) setState(() => assistantConfigVersion++);
         },
+        onOpenAssistant: () => select(3),
       ),
     ),
   );
@@ -225,13 +234,22 @@ class _HomeShellState extends State<HomeShell> {
     MaterialPageRoute<void>(builder: (_) => ExercisePage(onChanged: refresh)),
   );
 
+  void openGoals() => Navigator.of(context).push(
+    MaterialPageRoute<void>(
+      builder: (_) => GoalsPage(
+        onChanged: refresh,
+        onAskAssistant: () => select(3),
+      ),
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final pages = [
       TodayPage(
         onSettings: openSettings,
         onAssistant: () => select(3),
-        onManualRecord: () => select(1),
+        onGoals: openGoals,
         onWaterRecord: openWater,
         onWeightRecord: openWeight,
         onSleepRecord: openSleep,
@@ -261,6 +279,7 @@ class _HomeShellState extends State<HomeShell> {
       TrendsPage(dataVersion: trendsVersion, onSettings: openSettings),
       AssistantPage(
         onSettings: openSettings,
+        onDataChanged: refresh,
         configVersion: assistantConfigVersion,
       ),
     ];
@@ -610,10 +629,12 @@ class SettingsPage extends StatefulWidget {
     super.key,
     required this.onChanged,
     required this.onAssistantConfigChanged,
+    this.onOpenAssistant,
   });
 
   final VoidCallback onChanged;
   final VoidCallback onAssistantConfigChanged;
+  final VoidCallback? onOpenAssistant;
 
   @override
   State<SettingsPage> createState() => _SettingsPageState();
@@ -623,6 +644,8 @@ class _SettingsPageState extends State<SettingsPage> {
   Profile _profile = Profile.empty;
   Goals _goals = Goals.empty;
   AssistantConfig _assistantConfig = AssistantConfig.empty;
+  LensPersona _persona = LensPersona.defaults;
+  String _usageSummary = '查看 Token 消耗与余额预警';
 
   @override
   void initState() {
@@ -634,10 +657,25 @@ class _SettingsPageState extends State<SettingsPage> {
     final Profile p;
     final Goals g;
     final AssistantConfig ai;
+    final LensPersona persona;
+    String usageSummary = '查看 Token 消耗与余额预警';
     try {
       p = await const ProfileRepository().load();
       g = await const GoalRepository().load();
       ai = await const AssistantConfigStore().load() ?? AssistantConfig.empty;
+      persona = await const LensPersonaStore().load();
+      final budget = await const UsageRepository().loadBudget();
+      final sum = await const UsageRepository().summary();
+      final bal = UsageRepository.evaluateBalance(
+        budget: budget,
+        totalCostCny: sum.totalCostCny,
+      );
+      if (bal != null) {
+        final flag = bal.isLow ? '（低于预警线）' : '';
+        usageSummary = '剩余约 ¥${bal.remainingCny.toStringAsFixed(2)}$flag';
+      } else if (sum.totalTokens > 0) {
+        usageSummary = '累计 ${sum.totalTokens} tokens · 约 ¥${sum.totalCostCny.toStringAsFixed(2)}';
+      }
     } catch (_) {
       return;
     }
@@ -646,6 +684,8 @@ class _SettingsPageState extends State<SettingsPage> {
         _profile = p;
         _goals = g;
         _assistantConfig = ai;
+        _persona = persona;
+        _usageSummary = usageSummary;
       });
     }
   }
@@ -659,7 +699,10 @@ class _SettingsPageState extends State<SettingsPage> {
       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => page));
 
   String get _goalSummary {
+    final eff = _goals.nutritionFor(DateTime.now());
     final parts = <String>[
+      if (_goals.dietPlan != null) _goals.dietPlan!.name,
+      if (eff.displayKcal != null) '${eff.displayKcal} kcal',
       if (_goals.type != null) _goals.type!.label,
       if (_goals.targetWeightG != null)
         '${WeightRepository.formatGrams(_goals.targetWeightG!)} kg',
@@ -689,6 +732,22 @@ class _SettingsPageState extends State<SettingsPage> {
     widget.onAssistantConfigChanged();
   }
 
+  Future<void> _openPersona() async {
+    final updated = await Navigator.of(context).push<LensPersona>(
+      MaterialPageRoute<LensPersona>(
+        builder: (_) => PersonaPage(initial: _persona),
+      ),
+    );
+    if (updated == null || !mounted) return;
+    setState(() => _persona = updated);
+    widget.onAssistantConfigChanged();
+  }
+
+  Future<void> _openUsage() async {
+    await _open(UsagePage(onChanged: widget.onAssistantConfigChanged));
+    await _load();
+  }
+
   @override
   Widget build(BuildContext context) => Scaffold(
     appBar: AppBar(title: const Text('设置')),
@@ -708,13 +767,23 @@ class _SettingsPageState extends State<SettingsPage> {
               icon: Icons.flag_outlined,
               title: '健康目标',
               detail: _goalSummary,
-              onTap: () => _open(GoalsPage(onChanged: _changed)),
+              onTap: () => _open(
+                GoalsPage(
+                  onChanged: _changed,
+                  onAskAssistant: widget.onOpenAssistant == null
+                      ? null
+                      : () {
+                          Navigator.of(context).pop();
+                          widget.onOpenAssistant!();
+                        },
+                ),
+              ),
             ),
           ],
         ),
         const SizedBox(height: 18),
         _SettingsGroup(
-          title: '应用',
+          title: '助手与模型',
           items: [
             InfoCard(
               icon: Icons.smart_toy_outlined,
@@ -723,10 +792,34 @@ class _SettingsPageState extends State<SettingsPage> {
               onTap: _openAiModel,
             ),
             InfoCard(
+              icon: Icons.face_retouching_natural_outlined,
+              title: '助手形象',
+              detail: '${_persona.displayName} · ${_persona.hasCustomAvatar ? '自定义头像' : lensPresetById(_persona.presetId).label}',
+              onTap: _openPersona,
+            ),
+            InfoCard(
+              icon: Icons.account_balance_wallet_outlined,
+              title: '用量与预警',
+              detail: _usageSummary,
+              onTap: _openUsage,
+            ),
+            InfoCard(
+              icon: Icons.bookmark_outline_rounded,
+              title: '长期记忆',
+              detail: '查看和管理助手记住的偏好与习惯',
+              onTap: () => _open(const MemoryPage()),
+            ),
+          ],
+        ),
+        const SizedBox(height: 18),
+        _SettingsGroup(
+          title: '数据',
+          items: [
+            InfoCard(
               icon: Icons.storage_outlined,
               title: '数据与备份',
-              detail: '查看配置与数据位置',
-              onTap: () => _open(const DataBackupPage()),
+              detail: '存储位置与 21 天体验数据导入',
+              onTap: () => _open(DataBackupPage(onDataChanged: _changed)),
             ),
           ],
         ),

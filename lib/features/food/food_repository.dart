@@ -84,6 +84,7 @@ class Food {
     this.flags = 0,
     this.servingG,
     this.servingName,
+    this.archived = false,
   });
 
   final int id;
@@ -104,6 +105,7 @@ class Food {
   /// 自定义食物可以设“一份”的克数，例如“一碗 250 g”
   final double? servingG;
   final String? servingName;
+  final bool archived;
 
   bool get isCustom => source == customSource;
 
@@ -689,6 +691,7 @@ class FoodRepository {
     flags: r['flags'] as int? ?? 0,
     servingG: _d(r['serving_g']),
     servingName: r['serving_name'] as String?,
+    archived: (r['archived'] as int? ?? 0) != 0,
   );
 
   static MealItem _item(Map<String, Object?> r) => MealItem(

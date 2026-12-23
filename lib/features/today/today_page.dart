@@ -15,7 +15,7 @@ class TodayPage extends StatelessWidget {
     super.key,
     required this.onSettings,
     required this.onAssistant,
-    required this.onManualRecord,
+    required this.onGoals,
     required this.onWaterRecord,
     required this.onWeightRecord,
     required this.onSleepRecord,
@@ -32,7 +32,7 @@ class TodayPage extends StatelessWidget {
 
   final VoidCallback onSettings;
   final VoidCallback onAssistant;
-  final VoidCallback onManualRecord;
+  final VoidCallback onGoals;
   final VoidCallback onWaterRecord;
   final VoidCallback onWeightRecord;
   final VoidCallback onSleepRecord;
@@ -60,6 +60,7 @@ class TodayPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final now = DateTime.now();
+    final nutrition = goals.nutritionFor(now);
     return ListView(
       padding: const EdgeInsets.only(bottom: 28),
       children: [
@@ -74,15 +75,16 @@ class TodayPage extends StatelessWidget {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              _AskCard(onTap: onAssistant),
-              const SizedBox(height: 28),
-              const SectionHeader('今天'),
-              _FoodCard(
+              // 顶部核心卡片：今日营养方案 + 热量与碳蛋脂实时进度
+              _NutritionPlanCard(
                 meals: todayMeals,
-                onOpen: () => onFoodRecord(),
-                onAdd: () => onFoodRecord(Meal.guess(DateTime.now())),
+                target: nutrition,
+                onOpenFood: () => onFoodRecord(),
+                onAddFood: () => onFoodRecord(Meal.guess(now)),
+                onOpenGoals: onGoals,
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 24),
+              const SectionHeader('今日体征'),
               _WaterCard(
                 totalMl: waterTotalMl,
                 goalMl: goals.waterOrDefault,
@@ -112,18 +114,9 @@ class TodayPage extends StatelessWidget {
               ),
               const SizedBox(height: 12),
               _ExerciseCard(records: todayExercise, onTap: onExerciseRecord),
-              const SizedBox(height: 28),
-              SectionHeader('手动记录', action: '全部', onAction: onManualRecord),
-              LLCard(
-                padding: const EdgeInsets.symmetric(vertical: 16),
-                child: _CategoryRow(
-                  onWater: onWaterRecord,
-                  onWeight: onWeightRecord,
-                  onSleep: onSleepRecord,
-                  onExercise: onExerciseRecord,
-                  onFood: () => onFoodRecord(),
-                ),
-              ),
+              const SizedBox(height: 24),
+              // 底部直达 Lens AI 助手入口（替代冗余的手动记录宫格）
+              _AskCard(onTap: onAssistant),
             ],
           ),
         ),
@@ -132,8 +125,357 @@ class TodayPage extends StatelessWidget {
   }
 }
 
-/// 输入入口：长得就是一个输入框。不用渐变、星星图标这类“AI 感”装饰，
-/// 未接入模型时如实说明，同时给出可用的替代路径。
+/// 首页顶部：今日营养方案 + 热量进度环 + 碳水/蛋白/脂肪进度条。
+class _NutritionPlanCard extends StatelessWidget {
+  const _NutritionPlanCard({
+    required this.meals,
+    required this.target,
+    required this.onOpenFood,
+    required this.onAddFood,
+    required this.onOpenGoals,
+  });
+
+  final List<MealItem> meals;
+  final EffectiveNutritionTarget target;
+  final VoidCallback onOpenFood;
+  final VoidCallback onAddFood;
+  final VoidCallback onOpenGoals;
+
+  @override
+  Widget build(BuildContext context) {
+    final sum = NutrientSum();
+    final byMeal = <Meal, double>{};
+    for (final i in meals) {
+      sum.add(i.nutrients);
+      byMeal[i.meal] = (byMeal[i.meal] ?? 0) + (i.nutrients.kcal ?? 0);
+    }
+
+    final nextMeal = Meal.guess(DateTime.now());
+    final active = target.activePhase;
+    final goalKcal = target.displayKcal;
+    final eatenKcal = sum.kcal;
+    final kcalProgress = goalKcal != null && goalKcal > 0
+        ? (eatenKcal / goalKcal).clamp(0.0, 1.5)
+        : 0.0;
+    final remainKcal = goalKcal == null ? null : (goalKcal - eatenKcal).round();
+
+    return LLCard(
+      onTap: onOpenFood,
+      padding: const EdgeInsets.fromLTRB(18, 16, 18, 18),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // 顶栏：方案状态徽标 + 设置方案 + 记餐入口
+          Row(
+            children: [
+              Expanded(
+                child: Pressable(
+                  onTap: onOpenGoals,
+                  semanticLabel: '编辑营养方案',
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 10,
+                            vertical: 5,
+                          ),
+                          decoration: BoxDecoration(
+                            color: active != null
+                                ? LL.brandSoft
+                                : LL.surfaceMuted,
+                            borderRadius: BorderRadius.circular(10),
+                          ),
+                          child: Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                active != null
+                                    ? Icons.event_note_rounded
+                                    : Icons.tune_rounded,
+                                size: 14,
+                                color: active != null ? LL.brand : LL.inkSoft,
+                              ),
+                              const SizedBox(width: 5),
+                              Flexible(
+                                child: Text(
+                                  active != null
+                                      ? '${active.plan.name} · ${active.phase.title}'
+                                      : (target.hasAnyTarget
+                                            ? '今日营养方案'
+                                            : '设置营养方案'),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    fontWeight: FontWeight.w600,
+                                    color: active != null
+                                        ? LL.brand
+                                        : LL.inkSoft,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Pressable(
+                onTap: onAddFood,
+                semanticLabel: '记${nextMeal.label}',
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 11,
+                    vertical: 6,
+                  ),
+                  decoration: BoxDecoration(
+                    color: LL.foodSoft,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.add_rounded, size: 15, color: LL.food),
+                      const SizedBox(width: 2),
+                      Text(
+                        '记${nextMeal.label}',
+                        style: const TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: LL.food,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+          if (active != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              '第 ${active.dayInPlan}/${active.totalDays} 天 · 本阶段第 ${active.dayInPhase}/${active.phase.days} 天',
+              style: const TextStyle(fontSize: 11, color: LL.inkFaint),
+            ),
+          ],
+          const SizedBox(height: 14),
+          // 中部：热量总览 + 进度环
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.baseline,
+                      textBaseline: TextBaseline.alphabetic,
+                      children: [
+                        AnimatedNumber(value: eatenKcal, style: LL.number(30)),
+                        const SizedBox(width: 4),
+                        Text(
+                          goalKcal != null
+                              ? '/ $goalKcal kcal'
+                              : (sum.kcalPartial ? 'kcal 以上' : 'kcal'),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: LL.inkFaint,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      goalKcal == null
+                          ? (meals.isEmpty
+                                ? '点击左上角自定义热量与碳蛋脂，或让 Lens 制定计划'
+                                : '已记 ${meals.length} 项饮食 · 点击左上角可设目标')
+                          : remainKcal! >= 0
+                          ? (sum.kcalPartial
+                                ? '预计还可摄入 ≤ $remainKcal kcal'
+                                : '还可摄入 $remainKcal kcal')
+                          : '已超出目标 ${remainKcal.abs()} kcal',
+                      style: TextStyle(
+                        fontSize: 12,
+                        color: remainKcal != null && remainKcal < 0
+                            ? LL.danger
+                            : LL.inkSoft,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 14),
+              ProgressRing(
+                value: goalKcal == null ? 0 : kcalProgress.clamp(0.0, 1.0),
+                color: remainKcal != null && remainKcal < 0
+                    ? LL.danger
+                    : LL.food,
+                track: LL.foodSoft,
+                size: 68,
+                stroke: 7,
+                child: goalKcal == null
+                    ? const Icon(
+                        Icons.restaurant_rounded,
+                        color: LL.food,
+                        size: 22,
+                      )
+                    : Text(
+                        '${(kcalProgress * 100).round()}%',
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                          color: remainKcal != null && remainKcal < 0
+                              ? LL.danger
+                              : LL.ink,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
+          // 底部：碳水 / 蛋白质 / 脂肪三列进度条
+          Row(
+            children: [
+              Expanded(
+                child: _MacroProgressTile(
+                  label: '碳水',
+                  eatenG: sum.carbs,
+                  partial: sum.carbsPartial,
+                  goalG: target.carbsG,
+                  color: MacroBar.carbsColor,
+                  track: LL.moveSoft,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _MacroProgressTile(
+                  label: '蛋白',
+                  eatenG: sum.protein,
+                  partial: sum.proteinPartial,
+                  goalG: target.proteinG,
+                  color: MacroBar.proteinColor,
+                  track: LL.waterSoft,
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: _MacroProgressTile(
+                  label: '脂肪',
+                  eatenG: sum.fat,
+                  partial: sum.fatPartial,
+                  goalG: target.fatG,
+                  color: MacroBar.fatColor,
+                  track: LL.foodSoft,
+                ),
+              ),
+            ],
+          ),
+          if (meals.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            const Divider(height: 1, color: LL.line),
+            const SizedBox(height: 10),
+            Text(
+              [
+                for (final m in Meal.values)
+                  if (byMeal.containsKey(m)) '${m.label} ${byMeal[m]!.round()}',
+              ].join(' · '),
+              style: const TextStyle(fontSize: 12, color: LL.inkSoft),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _MacroProgressTile extends StatelessWidget {
+  const _MacroProgressTile({
+    required this.label,
+    required this.eatenG,
+    required this.partial,
+    required this.goalG,
+    required this.color,
+    required this.track,
+  });
+
+  final String label;
+  final double eatenG;
+  final bool partial;
+  final int? goalG;
+  final Color color;
+  final Color track;
+
+  @override
+  Widget build(BuildContext context) {
+    final over = goalG != null && goalG! > 0 && eatenG > goalG!;
+    final ratio = goalG != null && goalG! > 0
+        ? (eatenG / goalG!).clamp(0.0, 1.0)
+        : (eatenG > 0 ? 0.35 : 0.0);
+    final eatenText = '${partial ? '≥' : ''}${gText(eatenG)}';
+    return Container(
+      padding: const EdgeInsets.fromLTRB(10, 9, 10, 9),
+      decoration: BoxDecoration(
+        color: LL.paper,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                label,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: LL.inkSoft,
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(3),
+            child: LinearProgressIndicator(
+              value: ratio,
+              minHeight: 5,
+              backgroundColor: track,
+              valueColor: AlwaysStoppedAnimation<Color>(
+                over ? LL.danger : color,
+              ),
+            ),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            goalG != null ? '$eatenText / ${goalG}g' : '${eatenText}g',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontSize: 11,
+              fontWeight: FontWeight.w600,
+              color: over ? LL.danger : LL.ink,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 底部直达 Lens AI 助手卡片。
 class _AskCard extends StatelessWidget {
   const _AskCard({required this.onTap});
 
@@ -149,36 +491,50 @@ class _AskCard extends StatelessWidget {
           key: const Key('assistant-entry'),
           onTap: onTap,
           scale: 0.99,
-          semanticLabel: '用一句话记录',
+          semanticLabel: '直达 Lens 助手',
           child: Container(
             height: 50,
-            padding: const EdgeInsets.only(left: 14, right: 6),
+            padding: const EdgeInsets.only(left: 14, right: 8),
             decoration: BoxDecoration(
               color: LL.surfaceMuted,
               borderRadius: BorderRadius.circular(14),
             ),
-            child: const Row(
+            child: Row(
               children: [
-                Expanded(
+                const Expanded(
                   child: Text(
-                    '说说今天吃了什么、喝了多少',
-                    style: TextStyle(color: LL.inkFaint, fontSize: 14),
+                    '告诉 Lens 吃了什么，或帮我定制饮食方案',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: LL.inkSoft, fontSize: 14),
                   ),
                 ),
-                Icon(Icons.mic_none_rounded, color: LL.inkSoft, size: 22),
-                SizedBox(width: 10),
+                const SizedBox(width: 8),
+                Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: LL.brandSoft,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: const Icon(
+                    Icons.arrow_forward_rounded,
+                    color: LL.brand,
+                    size: 18,
+                  ),
+                ),
               ],
             ),
           ),
         ),
-        const SizedBox(height: 10),
+        const SizedBox(height: 9),
         const Row(
           children: [
-            Icon(Icons.info_outline_rounded, size: 14, color: LL.inkFaint),
+            Icon(Icons.auto_awesome_outlined, size: 14, color: LL.brand),
             SizedBox(width: 6),
             Expanded(
               child: Text(
-                '一句话记录还没开放，先用下面的手动记录',
+                '直达 Lens 助手 · 支持自然语言记账、查趋势与制定阶段计划',
                 style: TextStyle(fontSize: 12, color: LL.inkFaint),
               ),
             ),
@@ -187,107 +543,6 @@ class _AskCard extends StatelessWidget {
       ],
     ),
   );
-}
-
-/// 今天吃了多少：热量 + 供能比例条 + 每餐小计，右侧“记一餐”按当前时间猜餐次。
-class _FoodCard extends StatelessWidget {
-  const _FoodCard({
-    required this.meals,
-    required this.onOpen,
-    required this.onAdd,
-  });
-
-  final List<MealItem> meals;
-  final VoidCallback onOpen;
-  final VoidCallback onAdd;
-
-  @override
-  Widget build(BuildContext context) {
-    final sum = NutrientSum();
-    final byMeal = <Meal, double>{};
-    for (final i in meals) {
-      sum.add(i.nutrients);
-      byMeal[i.meal] = (byMeal[i.meal] ?? 0) + (i.nutrients.kcal ?? 0);
-    }
-    final next = Meal.guess(DateTime.now());
-    return LLCard(
-      onTap: onOpen,
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const IconBadge(
-                icon: Icons.restaurant_rounded,
-                color: LL.food,
-                background: LL.foodSoft,
-                size: 32,
-              ),
-              const SizedBox(width: 8),
-              const Text('饮食', style: LL.caption),
-              const Spacer(),
-              Pressable(
-                onTap: onAdd,
-                semanticLabel: '记${next.label}',
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 7,
-                  ),
-                  decoration: BoxDecoration(
-                    color: LL.foodSoft,
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.add_rounded, size: 16, color: LL.food),
-                      const SizedBox(width: 2),
-                      Text(
-                        '记${next.label}',
-                        style: const TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w600,
-                          color: LL.food,
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          if (meals.isEmpty)
-            const Text(
-              '今天还没有饮食记录',
-              style: TextStyle(fontSize: 14, color: LL.inkSoft),
-            )
-          else ...[
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.baseline,
-              textBaseline: TextBaseline.alphabetic,
-              children: [
-                AnimatedNumber(value: sum.kcal, style: LL.number(26)),
-                const SizedBox(width: 4),
-                Text(sum.kcalPartial ? 'kcal 以上' : 'kcal', style: LL.caption),
-              ],
-            ),
-            const SizedBox(height: 10),
-            MacroBar(sum: sum, height: 6),
-            const SizedBox(height: 8),
-            Text(
-              [
-                for (final m in Meal.values)
-                  if (byMeal.containsKey(m)) '${m.label} ${byMeal[m]!.round()}',
-              ].join(' · '),
-              style: const TextStyle(fontSize: 12, color: LL.inkSoft),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
 }
 
 class _WaterCard extends StatelessWidget {
@@ -341,7 +596,7 @@ class _WaterCard extends StatelessWidget {
                     const SizedBox(width: 3),
                     Text(
                       '/ $goalMl ml',
-                      style: TextStyle(color: LL.inkFaint, fontSize: 12),
+                      style: const TextStyle(color: LL.inkFaint, fontSize: 12),
                     ),
                   ],
                 ),
@@ -605,80 +860,4 @@ class _ExerciseCard extends StatelessWidget {
       ),
     );
   }
-}
-
-class _CategoryRow extends StatelessWidget {
-  const _CategoryRow({
-    required this.onWater,
-    required this.onWeight,
-    required this.onSleep,
-    required this.onExercise,
-    required this.onFood,
-  });
-
-  final VoidCallback onWater;
-  final VoidCallback onWeight;
-  final VoidCallback onSleep;
-  final VoidCallback onExercise;
-  final VoidCallback onFood;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      _Category(
-        '饮水',
-        Icons.water_drop_outlined,
-        LL.water,
-        LL.waterSoft,
-        onWater,
-      ),
-      _Category(
-        '体重',
-        Icons.monitor_weight_outlined,
-        LL.weight,
-        LL.weightSoft,
-        onWeight,
-      ),
-      _Category('睡眠', Icons.bedtime_outlined, LL.sleep, LL.sleepSoft, onSleep),
-      _Category(
-        '运动',
-        Icons.directions_run_rounded,
-        LL.move,
-        LL.moveSoft,
-        onExercise,
-      ),
-      _Category('饮食', Icons.restaurant_rounded, LL.food, LL.foodSoft, onFood),
-    ],
-  );
-}
-
-class _Category extends StatelessWidget {
-  const _Category(
-    this.label,
-    this.icon,
-    this.color,
-    this.background,
-    this.onTap,
-  );
-
-  final String label;
-  final IconData icon;
-  final Color color;
-  final Color background;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) => Expanded(
-    child: Pressable(
-      onTap: onTap,
-      semanticLabel: '记录$label',
-      child: Column(
-        children: [
-          IconBadge(icon: icon, color: color, background: background, size: 48),
-          const SizedBox(height: 7),
-          Text(label, style: const TextStyle(fontSize: 12, color: LL.ink)),
-        ],
-      ),
-    ),
-  );
 }

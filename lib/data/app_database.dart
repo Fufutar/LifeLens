@@ -12,7 +12,7 @@ class AppDatabase {
     final directory = await getDatabasesPath();
     _database = await openDatabase(
       path.join(directory, 'lifelens.db'),
-      version: 7,
+      version: 9,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE water_records (
@@ -30,6 +30,8 @@ class AppDatabase {
         await _createExerciseRecords(db);
         await _addCustomExercises(db);
         await _createFood(db);
+        await _createAssistantChatAndMemory(db);
+        await _createAssistantUsage(db);
       },
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 2) await _createWeightRecords(db);
@@ -38,6 +40,8 @@ class AppDatabase {
         if (oldVersion < 5) await _createExerciseRecords(db);
         if (oldVersion < 6) await _addCustomExercises(db);
         if (oldVersion < 7) await _createFood(db);
+        if (oldVersion < 8) await _createAssistantChatAndMemory(db);
+        if (oldVersion < 9) await _createAssistantUsage(db);
       },
     );
     return _database!;
@@ -203,5 +207,66 @@ class AppDatabase {
         value TEXT
       )
     ''');
+  }
+
+  /// v8：AI 助手多会话历史与分层长期记忆（严格与聊天消息分离）。
+  static Future<void> _createAssistantChatAndMemory(Database db) async {
+    await db.execute('''
+      CREATE TABLE chat_sessions (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        title TEXT NOT NULL,
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX chat_sessions_updated ON chat_sessions(updated_at_ms DESC)',
+    );
+    await db.execute('''
+      CREATE TABLE chat_messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        session_id INTEGER NOT NULL REFERENCES chat_sessions(id) ON DELETE CASCADE,
+        role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
+        content TEXT NOT NULL,
+        actions_json TEXT,
+        created_at_ms INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX chat_messages_session_time ON chat_messages(session_id, created_at_ms, id)',
+    );
+    await db.execute('''
+      CREATE TABLE memory_items (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        category TEXT NOT NULL CHECK (category IN ('preference', 'habit', 'health_note', 'goal_context')),
+        content TEXT NOT NULL,
+        source TEXT NOT NULL,
+        status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'archived')),
+        created_at_ms INTEGER NOT NULL,
+        updated_at_ms INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX memory_items_status_time ON memory_items(status, updated_at_ms DESC)',
+    );
+  }
+
+  /// v9：AI 助手 Token 用量与费用估算流水表。
+  static Future<void> _createAssistantUsage(Database db) async {
+    await db.execute('''
+      CREATE TABLE ai_usage_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        provider_id TEXT NOT NULL,
+        model_id TEXT NOT NULL,
+        prompt_tokens INTEGER NOT NULL DEFAULT 0,
+        completion_tokens INTEGER NOT NULL DEFAULT 0,
+        total_tokens INTEGER NOT NULL DEFAULT 0,
+        estimated_cost_cny REAL NOT NULL DEFAULT 0,
+        created_at_ms INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX ai_usage_logs_time ON ai_usage_logs(created_at_ms DESC)',
+    );
   }
 }

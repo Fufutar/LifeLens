@@ -18,13 +18,13 @@ const assistantProviders = <AssistantProviderPreset>[
     id: 'deepseek',
     label: 'DeepSeek',
     baseUrl: 'https://api.deepseek.com',
-    defaultModel: 'deepseek-flash',
+    defaultModel: 'deepseek-chat',
   ),
   AssistantProviderPreset(
     id: 'kimi',
     label: 'Kimi（月之暗面）',
     baseUrl: 'https://api.moonshot.cn/v1',
-    defaultModel: 'kimi-k3',
+    defaultModel: 'moonshot-v1-8k',
   ),
   AssistantProviderPreset(
     id: 'qwen',

@@ -6,10 +6,7 @@ import 'package:sqflite/sqflite.dart';
 
 import 'assistant_config.dart';
 
-/// 模型配置的文件存储。
-///
-/// 为了调试方便，优先写到 /storage/emulated/0/LifeLens/config.json；
-/// 系统不授权或写不进去时，自动退到应用私有目录，保证重启后仍能读回。
+/// 模型配置的本地文件存储。
 class AssistantConfigStore {
   const AssistantConfigStore();
 
@@ -18,17 +15,24 @@ class AssistantConfigStore {
   static const fileName = 'config.json';
 
   Future<AssistantConfig?> load() async {
-    final public = _readFile('$publicDirPath/$fileName');
-    if (public != null) return public;
     final privateDir = await _privateDir();
-    if (privateDir == null) return null;
-    return _readFile('$privateDir/$fileName');
+    if (privateDir != null) {
+      final privateFile = File('$privateDir/$fileName');
+      if (privateFile.existsSync()) return _readFile(privateFile.path);
+    }
+
+    final legacy = _readFile('$publicDirPath/$fileName');
+    if (legacy != null && privateDir != null) {
+      try {
+        _writePrivate(privateDir, legacy);
+      } on FileSystemException {
+        // Keep the legacy configuration usable if migration cannot be saved.
+      }
+    }
+    return legacy;
   }
 
-  Future<String> save(AssistantConfig config) async {
-    if (await savePublic(config)) return '$publicDirPath/$fileName';
-    return savePrivate(config);
-  }
+  Future<String> save(AssistantConfig config) => savePrivate(config);
 
   Future<bool> savePublic(AssistantConfig config) async {
     try {
@@ -42,15 +46,14 @@ class AssistantConfigStore {
     }
   }
 
-  /// 当前真正生效的配置文件路径：公共目录有就优先，否则返回私有目录。
   Future<String?> activeConfigFilePath() async {
-    final publicFile = File('$publicDirPath/$fileName');
-    if (publicFile.existsSync()) return publicFile.path;
     final privateDir = await _privateDir();
-    if (privateDir == null) return null;
-    final privateFile = File('$privateDir/$fileName');
-    if (privateFile.existsSync()) return privateFile.path;
-    return null;
+    if (privateDir != null) {
+      final privateFile = File('$privateDir/$fileName');
+      if (privateFile.existsSync()) return privateFile.path;
+    }
+    final publicFile = File('$publicDirPath/$fileName');
+    return publicFile.existsSync() ? publicFile.path : null;
   }
 
   Future<String?> databaseDirectory() async {
@@ -63,7 +66,12 @@ class AssistantConfigStore {
 
   Future<String> savePrivate(AssistantConfig config) async {
     final dir = await _privateDir() ?? Directory.systemTemp.path;
+    return _writePrivate(dir, config);
+  }
+
+  String _writePrivate(String dir, AssistantConfig config) {
     final file = File('$dir/$fileName');
+    file.parent.createSync(recursive: true);
     file.writeAsStringSync(jsonEncode(config.toJson()), flush: true);
     return file.path;
   }
