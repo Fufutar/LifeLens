@@ -50,5 +50,3 @@ flutter build apk --release
 ```
 
 编译产物位于 `build/app/outputs/flutter-apk/app-release.apk`。
-
-更多架构设计与阶段记录可查阅 [开发进度](docs/开发进度.md)。

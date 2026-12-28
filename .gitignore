@@ -48,5 +48,8 @@ app.*.map.json
 # Widget Preview related
 .widget_preview/
 
-# Temporary source checkouts used to review project-local skills.
+# Temporary source checkouts and internal dev/design notes.
 /skill-repos/
+/.agents/
+/design/
+/docs/
