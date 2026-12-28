@@ -3,13 +3,10 @@ import 'package:flutter/material.dart';
 import '../../ui/tokens.dart';
 import '../../ui/widgets.dart';
 import '../assistant/assistant_config_store.dart';
-import 'demo_data_seeder.dart';
 
-/// 查看软件配置文件夹和本地数据库位置，支持导入演示体验数据。
+/// 面向普通用户的本地数据与隐私边界说明页。
 class DataBackupPage extends StatefulWidget {
-  const DataBackupPage({super.key, this.onDataChanged});
-
-  final VoidCallback? onDataChanged;
+  const DataBackupPage({super.key});
 
   @override
   State<DataBackupPage> createState() => _DataBackupPageState();
@@ -18,9 +15,8 @@ class DataBackupPage extends StatefulWidget {
 class _DataBackupPageState extends State<DataBackupPage> {
   final _store = const AssistantConfigStore();
 
-  String? _activeConfigPath;
-  String? _databaseDir;
-  bool _seeding = false;
+  bool _hasConfig = false;
+  bool _loaded = false;
 
   @override
   void initState() {
@@ -29,125 +25,90 @@ class _DataBackupPageState extends State<DataBackupPage> {
   }
 
   Future<void> _load() async {
-    final active = await _store.activeConfigFilePath();
-    final dbDir = await _store.databaseDirectory();
+    final cfg = await _store.load();
     if (!mounted) return;
     setState(() {
-      _activeConfigPath = active;
-      _databaseDir = dbDir;
+      _hasConfig = cfg?.isReady ?? false;
+      _loaded = true;
     });
-  }
-
-  Future<void> _seedDemo() async {
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('导入近 21 天演示数据？'),
-        content: const Text(
-          '将导入一套完整的近 21 天饮食、饮水、运动、睡眠、体重（172 cm / 62.5 kg）、'
-          '「两周碳水渐降」方案与立体记忆用于体验长期效果。\n\n'
-          '不会清除你的 API Key、Lens 形象或用量账单。',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(false),
-            child: const Text('取消'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.of(ctx).pop(true),
-            child: const Text('立即导入'),
-          ),
-        ],
-      ),
-    );
-    if (ok != true || !mounted) return;
-    setState(() => _seeding = true);
-    try {
-      await DemoDataSeeder.seedRealisticHistory(clearExistingRecords: true);
-      widget.onDataChanged?.call();
-      if (mounted) showLLToast(context, '已导入近 21 天体验数据与分层记忆');
-    } catch (_) {
-      if (mounted) showLLToast(context, '导入失败，请重试');
-    } finally {
-      if (mounted) setState(() => _seeding = false);
-    }
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: const Text('数据与备份')),
+    appBar: AppBar(title: const Text('数据与隐私')),
     body: ListView(
       padding: const EdgeInsets.fromLTRB(LL.gutter, 4, LL.gutter, 28),
       children: [
-        const SectionHeader('演示数据'),
-        LLCard(
+        const SectionHeader('本地优先'),
+        const LLCard(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              const Text(
-                '一键填充近 21 天真实感生活记录',
-                style: TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: LL.ink,
-                ),
+              _InfoPoint(
+                icon: Icons.smartphone_rounded,
+                color: LL.brand,
+                background: LL.brandSoft,
+                title: '健康账本全部留在你的手机里',
+                body: '饮食、饮水、体重、运动、睡眠、饮食计划、聊天记录与个人记忆均保存在应用私有本地数据库中，无需注册账号，断网也能完整使用。',
               ),
-              const SizedBox(height: 6),
-              const Text(
-                '包含 172 cm / 62.5 kg 档案、碳水渐降方案、近 21 天三餐/饮水/运动/睡眠走势与长期/情景记忆，方便查看长期趋势与 Lens 记忆表现。',
-                style: LL.caption,
-              ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: _seeding ? null : _seedDemo,
-                icon: _seeding
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                          strokeWidth: 2,
-                          color: Colors.white,
-                        ),
-                      )
-                    : const Icon(Icons.auto_graph_rounded, size: 18),
-                label: Text(_seeding ? '正在导入…' : '重新导入 21 天演示数据'),
+              Divider(height: 24, color: LL.line),
+              _InfoPoint(
+                icon: Icons.vpn_key_outlined,
+                color: LL.water,
+                background: LL.waterSoft,
+                title: 'API Key 仅存应用私有空间',
+                body: '模型密钥不会写入手机公共存储目录，也不经过任何第三方中转服务器；你可以在「设置 → AI 模型」里随时更换或清空。',
               ),
             ],
           ),
         ),
         const SizedBox(height: 18),
-        const SectionHeader('存储位置'),
+        const SectionHeader('联网使用 AI 助手时'),
+        const LLCard(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              _InfoPoint(
+                icon: Icons.visibility_outlined,
+                color: LL.food,
+                background: LL.foodSoft,
+                title: '只按需发送最小必要上下文',
+                body: '仅在你主动发问时直连你自配的模型服务，发送当轮输入、近期滑窗对话、精选相关记忆与近 7 天行为节奏摘要，原始流水不会全量上传。',
+              ),
+              Divider(height: 24, color: LL.line),
+              _InfoPoint(
+                icon: Icons.verified_user_outlined,
+                color: LL.brand,
+                background: LL.brandSoft,
+                title: '写操作先确认、回复可追溯',
+                body: 'AI 修改或记录任何数据前都会弹出可勾选确认卡；每条回复下方均支持展开查看「本轮提供给助手」的记忆与统计依据。',
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 18),
+        const SectionHeader('当前状态'),
         LLCard(
           padding: EdgeInsets.zero,
           child: ClipRRect(
             borderRadius: BorderRadius.circular(LL.rLg),
             child: Column(
               children: [
-                _PathRow(
-                  label: '配置文件夹',
-                  value: AssistantConfigStore.publicDirPath,
+                const _StatusRow(
+                  label: '本地数据存储',
+                  value: '应用私有目录（SQLite 本地账本）',
                 ),
                 const Divider(height: 1, color: LL.line, indent: 16),
-                _PathRow(
-                  label: '当前生效的配置文件',
-                  value: _activeConfigPath ?? '读取中…',
-                ),
-                const Divider(height: 1, color: LL.line, indent: 16),
-                _PathRow(
-                  label: '本地数据库目录',
-                  value: _databaseDir ?? '读取中…',
+                _StatusRow(
+                  label: 'AI 模型配置',
+                  value: !_loaded
+                      ? '检查中…'
+                      : (_hasConfig
+                            ? '已配置（私有目录独立保存）'
+                            : '未配置（可在「设置 → AI 模型」中填写）'),
                 ),
               ],
             ),
-          ),
-        ),
-        const SizedBox(height: 18),
-        const SectionHeader('说明'),
-        const LLCard(
-          child: Text(
-            '记录保存在本地数据库中。使用助手时，对话及相关工具查询结果会发送给你配置的模型服务。'
-            '模型配置文件包含 API Key，可在“助手”页修改。',
-            style: LL.caption,
           ),
         ),
       ],
@@ -155,8 +116,50 @@ class _DataBackupPageState extends State<DataBackupPage> {
   );
 }
 
-class _PathRow extends StatelessWidget {
-  const _PathRow({required this.label, required this.value});
+class _InfoPoint extends StatelessWidget {
+  const _InfoPoint({
+    required this.icon,
+    required this.color,
+    required this.background,
+    required this.title,
+    required this.body,
+  });
+
+  final IconData icon;
+  final Color color;
+  final Color background;
+  final String title;
+  final String body;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      IconBadge(icon: icon, color: color, background: background, size: 36),
+      const SizedBox(width: 12),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w700,
+                color: LL.ink,
+              ),
+            ),
+            const SizedBox(height: 4),
+            Text(body, style: LL.caption),
+          ],
+        ),
+      ),
+    ],
+  );
+}
+
+class _StatusRow extends StatelessWidget {
+  const _StatusRow({required this.label, required this.value});
 
   final String label;
   final String value;
@@ -169,10 +172,7 @@ class _PathRow extends StatelessWidget {
       children: [
         Text(label, style: LL.overline),
         const SizedBox(height: 5),
-        Text(
-          value,
-          style: const TextStyle(fontSize: 13, color: LL.inkSoft),
-        ),
+        Text(value, style: const TextStyle(fontSize: 13, color: LL.inkSoft)),
       ],
     ),
   );

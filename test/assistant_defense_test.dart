@@ -259,18 +259,39 @@ void main() {
       expect(simpleFood.savedRatio, greaterThan(0.55));
     });
 
-    test('本地快路径只命中空会话极窄白名单，放行非空会话与复杂追问', () {
+    test('本地快路径命中明确查账白名单（不限会话是否为空），放行模糊泛化与复杂追问', () {
       expect(
         LocalFastPath.matchIntent('今天喝了多少水？', isEmptySession: true),
         'water_today',
       );
       expect(
         LocalFastPath.matchIntent('今天喝了多少水？', isEmptySession: false),
+        'water_today',
+      );
+      expect(
+        LocalFastPath.matchIntent('我今天喝了多少水', isEmptySession: false),
+        'water_today',
+      );
+      // 泛化短句“今天喝了多少”仅空会话命中，非空会话防误截
+      expect(
+        LocalFastPath.matchIntent('今天喝了多少', isEmptySession: true),
+        'water_today',
+      );
+      expect(
+        LocalFastPath.matchIntent('今天喝了多少', isEmptySession: false),
         isNull,
       );
       expect(
         LocalFastPath.matchIntent('今天喝了多少水，够不够？', isEmptySession: true),
         isNull,
+      );
+      expect(
+        LocalFastPath.matchIntent('今日汇总', isEmptySession: false),
+        'summary_today',
+      );
+      expect(
+        LocalFastPath.matchIntent('今天吃了多少', isEmptySession: false),
+        'food_today',
       );
     });
 

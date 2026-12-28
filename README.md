@@ -1,27 +1,54 @@
 # LifeLens
 
-LifeLens 的 Android Flutter 工程。当前版本为 **1.0.1（构建号 2）**，已支持五类本地记录、个人档案与目标、趋势统计，以及可配置模型服务的助手。查看[当前开发进度](docs/开发进度.md)和[架构与开发计划](docs/架构与开发计划.md)。产品需求见工作区根目录的 `开发文档1.md`。
+**LifeLens** 是一款**本地优先（Local-First）**的 Android 个人健康生活记录与 AI 个人助手应用，基于 Flutter 与本地 SQLite v9 构建，支持 BYOK（自带任意 OpenAI 兼容 API Key）单模型驱动。
 
-## 在本机运行
+核心理念：**把计算、检索与规则留在本地，把语言理解与温和表达交给模型。**
 
-在 PowerShell 中：
+---
 
-```powershell
-cd F:\TECH\lifelens\LifeLensApp
-. ..\开发环境.ps1
-flutter run
+## 核心功能
+
+### 1. 全离线本地健康账本
+- **五类日常记录闭环**：饮食、饮水、体重、运动（支持自定义运动项目与热量模式）、跨零点睡眠（按起床日归属），删改均支持 3 秒一键撤销。
+- **营养目标与多阶段饮食计划**：支持自定义每日热量及**碳水 / 蛋白质 / 脂肪（g）**目标，支持创建多阶段饮食计划（如「碳水渐降」），首页顶部实时呈现当日碳蛋脂进度与热量环，所有目标变更均采用追加式历史记录。
+- **原生趋势图表**：基于 `CustomPainter` 原生绘制 7 天 / 30 天饮食、饮水、体重、睡眠与运动趋势。
+
+### 2. 面向中国日常的中餐食物引擎
+- 内置 **1,994 条**中国常见食物与成品菜（含基于开源学术数据集折算的 **320 道八大菜系**家常菜）。
+- 支持双向口语别名检索、部位相关性排序、可食部折算与历史营养快照。
+- 严格遵守**「未知不当 0」**原则：缺失项不拉低统计均值，缺热量记录明确标注「至少」。
+
+### 3. Lens AI 个人助手（35 个白名单安全工具）
+- **自然语言全链路操控**：覆盖饮食/餐食模板、饮水/体重/运动/睡眠、统计分析、目标与阶段计划、分层记忆共 **35 个白名单工具**；严禁 AI 拼接裸 SQL，所有写操作复用手动录入的参数校验，经**单张可勾选批量确认卡**确认后才落库，并即时刷新首页与趋势页。
+- **三层立体记忆与可追溯证据**：长期特质（重要度 1–3）+ 近 7 天真实行为画像（`n/7` 覆盖率约束）+ 近期情景状态（线性时间衰减 `w = max(0, 1 − elapsed / ttl)`），通过 450 字硬预算整条召回；前端提供 0 Token 主动情境问候与每轮回复下方的**「本轮提供给助手」可折叠证据条**。
+- **弱模型四重护栏**：
+  1. **0 Token 本地快路径**：明确查账短句（如「今天喝了多少水」「今天吃了多少」「今日汇总」）离线直读本地数据库毫秒级返回；
+  2. **本地确定性营养规则预检**：统计接口自动附带覆盖率、缺热量下限与蛋白/饮水缺口证据；
+  3. **无感按需工具裁剪**：按意图将 35 工具动态收窄至 ~8–12 个（长句/指代自动回退全量，异常放开自修复 1 次）；
+  4. **参数宽容归一化**：兼容带单位数值与中文餐次别名。
+- **透明账单与陪伴体验**：多步 Token 自动记账、本地估算费用、低余额提醒（默认 ≤ ¥5.00）与 DeepSeek 官方余额直查；支持自定义助手名字、5 套内置柔和形象及 Android 原生相册选图。
+
+---
+
+## 快速体验（Android 手机）
+
+1. 在本仓库右侧 **[Releases](https://github.com/Fufutar/LifeLens/releases)** 页面下载最新 `LifeLens-v1.0.1-release.apk` 并安装到 Android 手机。
+2. 无需注册登录，打开即可离线记录五类健康数据、设定每日热量与碳蛋脂方案。
+3. 如需启用 Lens AI 助手，进入右上角 **设置 → AI 模型**，填入任意 OpenAI 兼容服务商（如 DeepSeek 等）的 API Key 即可使用（密钥仅存于应用私有目录）。
+
+---
+
+## 从源码构建与测试
+
+环境要求：Flutter SDK（Dart 3.x）、Android SDK、JDK 17。
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+flutter build apk --release
 ```
 
-若连接多个设备，先运行 `flutter devices` 查看设备 ID，再使用 `flutter run -d <设备ID>`。
+编译产物位于 `build/app/outputs/flutter-apk/app-release.apk`。
 
-## 检查与打包
-
-```powershell
-. ..\开发环境.ps1
-flutter --no-version-check pub get --offline
-flutter --no-version-check analyze --no-pub
-flutter --no-version-check test --no-pub --concurrency=1
-flutter --no-version-check build apk --release --no-pub
-```
-
-依赖缓存缺失时，执行 `flutter pub get`。Release APK 位于 `build\app\outputs\flutter-apk\app-release.apk`，课程测试版沿用本机 debug 签名。使用 `adb install -r` 覆盖安装时，需沿用手机旧版的签名证书以保留数据。
+更多架构设计与阶段记录可查阅 [开发进度](docs/开发进度.md)。

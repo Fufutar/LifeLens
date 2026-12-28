@@ -99,7 +99,7 @@ class AssistantConfig {
     return Uri.parse('$normalized/chat/completions');
   }
 
-  /// 配置写入本地 JSON 文件，包含 Key，方便调试时直接查看。
+  /// 配置写入应用私有目录 JSON 文件（不写入公共存储）。
   Map<String, dynamic> toJson() => {
     'providerId': providerId,
     'baseUrl': baseUrl,

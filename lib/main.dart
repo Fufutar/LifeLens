@@ -17,7 +17,6 @@ import 'features/exercise/exercise_repository.dart';
 import 'features/profile/goal_repository.dart';
 import 'features/profile/goals_page.dart';
 import 'features/profile/data_backup_page.dart';
-import 'features/profile/demo_data_seeder.dart';
 import 'features/profile/profile_page.dart';
 import 'features/profile/profile_repository.dart';
 import 'features/sleep/sleep_page.dart';
@@ -33,8 +32,6 @@ import 'ui/widgets.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  // 一次性导入近 21 天体验与答辩演示数据（幂等，已导入过会自动跳过，不碰 API Key/形象）
-  await DemoDataSeeder.seedOnceIfNeeded();
   final waterTotal = await const WaterRepository().totalForDay(DateTime.now());
   final weights = await const WeightRepository().recent(limit: 1);
   // 内置食物库按版本号导入，版本没变时直接跳过；放在后台，不阻塞首屏
@@ -816,10 +813,10 @@ class _SettingsPageState extends State<SettingsPage> {
           title: '数据',
           items: [
             InfoCard(
-              icon: Icons.storage_outlined,
-              title: '数据与备份',
-              detail: '存储位置与 21 天体验数据导入',
-              onTap: () => _open(DataBackupPage(onDataChanged: _changed)),
+              icon: Icons.shield_outlined,
+              title: '数据与隐私',
+              detail: '本地存储方式与联网数据边界说明',
+              onTap: () => _open(const DataBackupPage()),
             ),
           ],
         ),

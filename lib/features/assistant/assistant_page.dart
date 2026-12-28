@@ -279,7 +279,7 @@ class _AssistantPageState extends State<AssistantPage> {
       // 持久化失败不阻断本次对话
     }
 
-    // 1) 空会话极窄确定性句式优先走本地 0 Token 快查（无需 API Key / 断网可用）
+    // 1) 明确查账短句优先走本地 0 Token 快查（不限空会话，无需 API Key / 断网可用）
     try {
       final fast = await LocalFastPath.tryHandle(
         text,
